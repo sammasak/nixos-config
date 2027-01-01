@@ -10,7 +10,7 @@ let
         extra
       ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   facts = c: {
     unit = c.systemd.services ? assistant-github;
     secret = c.sops.secrets ? "assistant-github/token";

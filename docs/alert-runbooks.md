@@ -215,7 +215,7 @@ or under `hosts/<dir>/` reaches the hosts of those dirs alone, #2073; a module o
 merged over 4 days ago. Only the PR's own reading clears it on a host: a `Live: PASS (<sha>) <host>` line on the PR,
 or a `pass` of the Live-check its body names in `/var/lib/deploy/<host>.live` on lenovo (written by the deploy unit,
 #1972). Generic inside-names probes passing do not. A `Live: FAIL` or a text-only `Live: PASS (<sha>) none` line
-settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, fixtures,
+settles it on every host. A merge whose files no host's closure reads (docs, top-level Markdown, tests, lint scripts, fixtures,
 `flake-modules/*-check.nix`, rule tests, ratchet allow files: `HOSTLESS` in `pkgs/factory-outcomes/factory_outcomes.py`)
 awaits live nowhere. It fires once per host with the count of such PRs and the oldest awaiting live there (#2026).
 First: `journalctl -u deploy-<host>` on lenovo (skipped, failed or waiting for a reboot) and that host's `.live` entry

@@ -3,7 +3,7 @@
 let
   host = config.flake.nixosConfigurations.acer-swift;
   extend = modules: (host.extendModules { inherit modules; }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   enabled = extend [
     ../modules/rf-lab
     { sam.rfLab.enable = true; }

@@ -161,7 +161,11 @@ with tempfile.TemporaryDirectory() as t:
     store_runs = tmp / "store-runs"
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     gh_body = tmp / "gh-body"
-    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
+    gh_state = tmp / "gh-state"
+    (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"--jq .state\"*) n=${{2##*/}}; "
+                                    f"echo \"$n\" >> {gh_state}-reads; [ -e {gh_state}-fail ] && exit 1; "
+                                    f"cat {gh_state}-$n 2>/dev/null || echo open; exit 0;; "
+                                    f"*\"--jq .body\"*) [ -e {gh_body}-fail ] && exit 1; cat {gh_body} 2>/dev/null; exit 0;; esac\n"
                                     f"echo \"$*\" >> {gh_runs}\n[ -e {gh_fail} ] && echo gh-denied >&2 && exit 1\nexit 0\n")
     (tmp / "bin" / "gh").chmod(0o755)
     bare, heads = remote(tmp, "stack", {"base": "x\n"}, {11: {"a": "1\n"}, 12: {"b": "2\n"}, 13: {"c": "3\n"}})
@@ -213,6 +217,64 @@ with tempfile.TemporaryDirectory() as t:
           re.findall(r" batch=(\d+)$", gh_runs.read_text(), re.M) if gh_runs.exists() else None, ["1", "1", "1", "1"])
     check("batch: nothing pushed, the clone deleted", (refs(bare), list((tmp / "work").iterdir())), (before, []))
     check("batch: the last line names rc", p.stdout.splitlines()[-1].startswith("prove-pr: rc=1 "), True)
+
+    bare, heads = remote(tmp, "shut", {"f": "x\n"}, {61: {"a": "1\n"}, 62: {"b": "1\n"}})
+    gh_runs.unlink(missing_ok=True)
+    Path(f"{gh_state}-61").write_text("closed\n")
+    ran = tmp / "shut-ran"
+    p = prove(tmp, "shut", bare, [61], [f"touch {ran}"])
+    check("a PR that is not open exits 3 at once: named, no clone, no check, no status",
+          (p.returncode, "prove-pr: #61 is closed, not open: not proved, no status" in p.stdout, ran.exists(),
+           (tmp / "work").exists() and any((tmp / "work").iterdir()), gh_runs.exists(), "main=" in p.stdout),
+          (3, True, False, False, False, False))
+    p = prove(tmp, "shut", bare, [61, 62], [f"touch {ran}"], ("--batch",))
+    check("batch: a member that is not open is left out and the rest proved, its status alone posted",
+          (p.returncode, "#61 is closed" in p.stdout, "batch: proving #62" in p.stdout, ran.exists(),
+           [h for h, _ in posted()]), (0, True, True, True, [heads[62]]))
+    Path(f"{gh_state}-62").write_text("closed\n")
+    ran.unlink()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "shut", bare, [61, 62], [f"touch {ran}"], ("--batch",))
+    check("batch: no member open exits 3, no check, no status", (p.returncode, ran.exists(), gh_runs.exists()),
+          (3, False, False))
+    Path(f"{gh_state}-fail").touch()
+    p = prove(tmp, "shut", bare, [61], [f"touch {ran}"])
+    Path(f"{gh_state}-fail").unlink()
+    check("an unread state is said and the PR proved as an open one",
+          (p.returncode, "#61's state is unread, proved as an open PR" in p.stderr, ran.exists(),
+           [h for h, _ in posted()]), (0, True, True, [heads[61]]))
+    Path(f"{gh_state}-62").unlink()
+    ran.unlink()
+    p = prove(tmp, "shut", bare, [62, 61], [f"touch {ran}"])
+    check("a stack without --batch with one PR not open exits 3, proving none",
+          (p.returncode, "#61 is closed" in p.stdout, ran.exists()), (3, True, False))
+    Path(f"{gh_state}-61").unlink()
+    gh_runs.unlink(missing_ok=True)
+    pidfile = tmp / "sleeper"
+    argv, env = argv_env(tmp, "shut", bare, [61], [f"echo $$ > {pidfile}; exec sleep 120"])
+    q = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         start_new_session=True)
+    end = time.monotonic() + 30
+    while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < end and q.poll() is None:
+        time.sleep(0.2)
+    sleeper = int(pidfile.read_text()) if pidfile.exists() and pidfile.read_text().strip() else 0
+    os.killpg(q.pid, signal.SIGINT)
+    out, _ = wait_group(q, 20)
+
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        return Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] != "Z"
+
+    end = time.monotonic() + 5
+    while sleeper and alive(sleeper) and time.monotonic() < end:
+        time.sleep(0.2)
+    check("ctrl+c to the proof's group ends it with 130 and SIGTERM reaches the check inside its own timeout group: "
+          "no check left running, the clone deleted, no status",
+          (bool(sleeper), q.returncode, "prove-pr: interrupted" in out, sleeper and alive(sleeper),
+           list((tmp / "work").iterdir()), gh_runs.exists()), (True, 130, True, False, [], False))
 
     bare, heads = remote(tmp, "batchok", {"f": "x\n"}, {51: {"a": "1\n"}, 52: {"b": "1\n"}, 53: {"f": "y\n"},
                                                        54: {"f": "z\n"}})
@@ -499,6 +561,27 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout,
            "-f state=failure -f context=prove/pr-plus-main" in gh_runs.read_text()), (1, True, True, True))
     gh_runs.unlink()
+    lint = (SCRIPT.parent / "lint-marker-grammar.py").read_text()
+    marked, _ = remote(tmp, "marked", {"scripts/lint_ratchet.py": "print('glue')\n", "scripts/lint-marker-grammar.py": lint,
+                                       "scripts/marker-grammar-baseline.json": "{}\n"},
+                       {33: {"x.py": "import re\nGRADE = re.compile(r'Grade: (\\d+)/10')\n"}, 34: {"y.py": "x = 1\n"},
+                        35: {"scripts/lint-marker-grammar.py": None}})
+    p = prove(tmp, "nixos-config", marked, [33], [])
+    check("a tree that fails the marker-grammar push lint fails the proof, its verdict and status naming the lint (#2635)",
+          (p.returncode, "lint-marker-grammar rc=1" in p.stdout, "x.py: 1 marker pattern(s), 0 allowed" in p.stdout,
+           "verdict: FAIL (lint-marker-grammar)" in p.stdout, "deploy-rs-pins: not in the tree, not run" in p.stdout,
+           re.findall(r"state=(\w+) -f context=prove/pr-plus-main .* failed=(\S+)$", gh_runs.read_text(), re.M)),
+          (1, True, True, True, True, [("failure", "lint-marker-grammar")]))
+    gh_runs.unlink()
+    p = prove(tmp, "nixos-config", marked, [34], [])
+    check("a tree the marker-grammar lint passes keeps a green proof",
+          (p.returncode, "lint-marker-grammar rc=0" in p.stdout, "verdict: PASS" in p.stdout), (0, True, True))
+    gh_runs.unlink()
+    p = prove(tmp, "nixos-config", marked, [35], [])
+    check("a PR that deletes a push lint main has fails the proof naming it, never skips it",
+          (p.returncode, "lint-marker-grammar: not in the tree, but on main" in p.stdout,
+           "verdict: FAIL (lint-marker-grammar)" in p.stdout), (1, True, True))
+    gh_runs.unlink()
     (tmp / "devenv-runs").unlink(missing_ok=True)
     prose, _ = remote(tmp, "prose", {"scripts/lint_ratchet.py": "import sys\nprint('glue grew')\nsys.exit(1)\n",
                                      "docs/a.md": "a\n"},
@@ -518,7 +601,38 @@ with tempfile.TemporaryDirectory() as t:
         check(f"a docs PR that also changes {what} pays the full proof (this main's red ratchet fails it)",
               (p.returncode, "prose-only" in p.stdout, "ratchet rc=1" in p.stdout, "verdict: FAIL" in p.stdout),
               (1, False, True, True))
-    gh_runs.unlink()
+    floor_base = {"scripts/lint_ratchet.py": "print('glue')\n", "modules/homelab/x.nix": "{ }\n",
+                  "modules/homelab/edge.nix": "{ }\n", "scripts/test-x.py": "x\n",
+                  "scripts/glue-ratchet/scripts/x.py.allow": "python\t1\t#1\tr\n",
+                  "flake-modules/overlays.nix": "{ }\n", "tests/a.nix": "{ }\n"}
+    floor, _ = remote(tmp, "floor", floor_base, {
+        51: {"modules/homelab/x.nix": "{ a = 1; }\n", "scripts/test-x.py": "y\n"},
+        52: {"modules/homelab/edge.nix": "{ a = 1; }\n"}, 53: {"scripts/test-x.py": None},
+        54: {"scripts/glue-ratchet/scripts/x.py.allow": "python\t2\t#1\tr\n"}, 55: {"docs/x.md": "x\n"},
+        56: {"CLAUDE.md": "rule\n"}, 57: {"scripts/path-pointers.allow": "x\n"}, 58: {"comment-ban-baseline.json": "{}\n"},
+        59: {"flake-modules/llm-bench.nix": "{ }\n"}, 60: {"flake-modules/overlays.nix": None},
+        61: {"tests/a.nix": None}})
+
+    def floor_of(n: int, script: Path = SCRIPT) -> list[str]:
+        argv, env = argv_env(tmp, "nixos-config", floor, [n], [])
+        argv[2] = str(script)
+        out = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=120).stdout
+        return [ln for ln in out.splitlines() if ln.startswith("stage-floor:")]
+
+    for n, what, want in ((51, "a module file and its test edited", 1), (52, "modules/homelab/edge.nix", 4),
+                          (53, "a deleted test", 4), (54, "an allow file", 4), (55, "a prose-only PR", 1),
+                          (56, "a PROTECTED file", 4), (57, "an allow file outside the ratchet", 4), (58, "a baseline", 4),
+                          (59, "a check module not named -check", 4), (60, "a deleted flake-modules file", 4),
+                          (61, "a deleted tests/ file", 4)):
+        check(f"stage floor: {what} prints {want}", floor_of(n), [f"stage-floor: {want}"])
+    mutant = tmp / "mutant"
+    for rel in ("scripts/prove-pr.py", "scripts/hosts-table.py", "pkgs/factory-pick/factory_pick.py",
+                "pkgs/nixpkgs-weekly-lane/nixpkgs_weekly_lane.py"):
+        (mutant / rel).parent.mkdir(parents=True, exist_ok=True)
+        (mutant / rel).write_text((SCRIPT.parent.parent / rel).read_text().replace("edge\\.nix|", ""))
+    check("stage floor: a FLOOR without edge.nix is caught by the edge.nix case",
+          floor_of(52, mutant / "scripts/prove-pr.py"), ["stage-floor: 1"])
+    gh_runs.unlink(missing_ok=True)
     bare_c, _ = remote(tmp, "clash2", {"f": "x\n"}, {23: {"f": "a\n"}, 24: {"f": "b\n"}})
     p = prove(tmp, "clash2", bare_c, [23, 24], ["true"])
     check("a conflict posts no status", (p.returncode, gh_runs.exists()), (8, False))
@@ -1442,6 +1556,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "bin" / "gh").write_text(f"#!{sys.executable}\nimport json, sys\nk = ' '.join(sys.argv[1:])\n"
                                     f"t = json.load(open({str(tmp / 'gh.json')!r}))\n"
                                     f"'/statuses/' in k and (open({str(gh_runs)!r}, 'a').write(k + '\\n'), sys.exit(0))\n"
+                                    "k.endswith(' --jq .state') and (print('open'), sys.exit(0))\n"
                                     "sys.exit(f'gh: no fixture for {k}') if k not in t else print(json.dumps(t[k]))\n")
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\necho \"$*\" >> {tmp / 'nix-runs'}\n"
                                      "echo /nix/store/x-nixos-system-acer-swift.drv\n")

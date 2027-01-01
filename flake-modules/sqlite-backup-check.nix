@@ -23,7 +23,7 @@ let
   seeded = seed fixture;
   unit = seeded.systemd.services.fx-backup.serviceConfig;
   argv = lib.tail (lib.splitString " " unit.ExecStart);
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   unrooted = seed (fixture // { user = "fx-nobody"; });
   stranger = failing unrooted;
   invalidFloor = seed (fixture // { floorTables = [ "missing" ]; });

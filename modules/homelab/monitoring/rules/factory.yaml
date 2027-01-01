@@ -500,9 +500,9 @@ groups:
       - record: factory:done_to_merge_seconds:p90_24h
         expr: quantile(0.9, (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
       - record: factory:merge_to_live_seconds:p50_24h
-        expr: quantile(0.5, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+        expr: quantile(0.5, min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) - on (repo, pr) (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400))
       - record: factory:merge_to_live_seconds:p90_24h
-        expr: quantile(0.9, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+        expr: quantile(0.9, min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) - on (repo, pr) (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400))
       - record: factory:verified_deliveries:count24h
         expr: count(max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) or vector(0)
       - record: factory:output_tokens_per_delivery:p50_24h

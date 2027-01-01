@@ -794,12 +794,50 @@ tests:
         eval_time: 30h
         exp_samples:
           - labels: 'factory:merge_to_live_seconds:p50_24h'
-            value: 7200
+            value: 3600
       - expr: factory:output_tokens_per_delivery:p50_24h
         eval_time: 30h
         exp_samples:
           - labels: 'factory:output_tokens_per_delivery:p50_24h'
             value: 500
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441"}'
+        values: '358211x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="lenovo-21CB001PMX"}'
+        values: '359401x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="black-pi"}'
+        values: '359401x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="acer-swift"}'
+        values: '387126x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2521"}'
+        values: '427230x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2521",host="lenovo-21CB001PMX"}'
+        values: '427867x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464"}'
+        values: '365123x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="acer-swift"}'
+        values: '365428x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="lenovo-21CB001PMX"}'
+        values: '365764x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="black-pi"}'
+        values: '365764x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2290"}'
+        values: '3000x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2290",host="lenovo-21CB001PMX"}'
+        values: '359401x120'
+    promql_expr_test:
+      - expr: factory:merge_to_live_seconds:p50_24h
+        eval_time: 5d
+        exp_samples:
+          - labels: 'factory:merge_to_live_seconds:p50_24h'
+            value: 637
+      - expr: factory:merge_to_live_seconds:p90_24h
+        eval_time: 5d
+        exp_samples:
+          - labels: 'factory:merge_to_live_seconds:p90_24h'
+            value: 1079.4
 
   - interval: 1m
     input_series:

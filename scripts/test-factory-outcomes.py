@@ -761,10 +761,15 @@ def check_states(fo, exe):
              pr(36, issue=9, merged=4, on_issue=[*machine, (10, "> Slot: acer-swift-dev1")]),
              pr(37, issue=9, merged=4, on_issue=machine[2:]),
              pr(38, issue=9, merged=4, on_issue=[machine[0], (50, machine[1][1] + "\nTask: r-9"), *machine[2:]])]
+    picked = [(3, f"{fo.PICKED}: head {head}")]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, False, True, False, False, False, False, False, True], f"unattended: merged with a closing issue "
-          f"whose comments from the implement claim to the merge are only Slot:, Job:, Grade: and Evidence: lines or a "
-          f"merge comment, the PR's own thread aside; a Grade: line beside steering or a quoted line is not ({got})")
+    got_picked = [fo.unattended(p | {"comments": {"nodes": [*p["comments"]["nodes"], *pr(0, comments=picked)[
+        "comments"]["nodes"]]}}) for p in cases]
+    check(got == [False] * 9 and got_picked == [False, False, True, False, False, False, False, False, True],
+          f"unattended: a coordinator merge never is, however quiet its issue (#2540: 0.38 read for 1 picker merge of "
+          f"45); a Picker merge is when its closing issue's comments from the implement claim to the merge are only "
+          f"Slot:, Job:, Task:, Grade: and Evidence: lines or a merge comment, and its own thread too; steering on "
+          f"either, a Grade: line beside steering or a quoted line is not ({got}, {got_picked})")
     sha = "c" * 40
     issued = [(60, "Slot: msi-ms7758-dev2\nJob: implement"),
               (40, f"Done: PR #38 (head {sha})\n\nThe check passed.\n\n-- msi-ms7758-dev2"),
@@ -787,12 +792,12 @@ def check_states(fo, exe):
              | {"reviews": {"nodes": [{"body": "Also fix x.", "createdAt": ago(15)}]}},
              pr(47, issue=9, merged=4, on_issue=issued, comments=[*reviewed[:3], (15, f"> {fo.PICKED}\nWhy?")])]
     got = [fo.unattended(p) for p in cases]
-    check(got == [True, True, False, False, True, True, False, False, False, True], f"unattended picker merge: "
+    check(got == [True, True, False, False, True, False, False, False, False, False], f"unattended picker merge: "
           f"Done:, Freed:, Timeout:, Prove:, Prove-retry: and Main: lines are machine lines, a comment whose last line is "
           f"a slot's push-filter signature `-- <slot>` is a slot's, and a PR holding a Picker merge (#2101) comment "
           f"counts only when its own comments and reviews to the merge are such comments too; a human comment on the "
-          f"issue or on such a PR before the merge makes it attended, one after the merge, on a PR without that comment "
-          f"or quoting it does not, and neither a Done: line beside unsigned prose nor a signature naming no slot is "
+          f"issue or on such a PR before the merge makes it attended, one after the merge does not, a PR without that "
+          f"comment, or only quoting it, is attended, and neither a Done: line beside unsigned prose nor a signature naming no slot is "
           f"a slot's ({got})")
 
     sys.path.insert(0, str(pathlib.Path(exe).resolve().parent))
@@ -883,7 +888,8 @@ def check_stages(fo, exe):
 
     def merged(said):
         return {"mergedAt": "2026-12-21T12:00:00Z", "closingIssuesReferences": {"nodes": [{"number": 9, "comments": {
-            "nodes": [claim, {"body": said, "createdAt": at}]}}]}}
+            "nodes": [claim, {"body": said, "createdAt": at}]}}]},
+                "comments": {"nodes": [{"body": f"{fo.PICKED}: head {head}", "createdAt": "2026-12-21T12:01:00Z"}]}}
     got = [fo.unattended(merged(b)) for b in (nine + "\nStage: 1", nine + "\nStage: owner here, hold this",
                                               "Stage: owner here, hold this", nine + "\nStage: 5")]
     check(got == [True, False, False, False], f"a whole Stage: N line beside Grade: and Evidence: keeps a merge "
@@ -1902,9 +1908,9 @@ def check_reach(fo):
 
 def check_hostless(fo, tmp):
     """emit() on scripts/fixtures/factory-outcomes/hostless-prs.json, recent nixos-config merges with no Live: line:
-    one whose files are all docs, top-level Markdown, tests, fixtures, check modules, rule tests or ratchet allow
-    files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script a module
-    reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
+    one whose files are all docs, top-level Markdown, tests, lint scripts, fixtures, check modules, rule tests or
+    ratchet allow files is complete at merge (no awaiting series, no merged_not_live); one touching a module, a script
+    a module reads, a dashboard or the lock, one with its files cut at 100, unread or empty awaits live on each scheduled host. A
     hostless merge with a Live: PASS line is still verified live on that host, so deliveries count it. A merge whose
     other files all lie under hosts/<dir>/ awaits live only on the scheduled hosts of those dirs (the case's hosts),
     and one merged before the loop's since (2026-12-21T08:30:00Z) awaits nowhere and still keeps its reading."""
@@ -2283,6 +2289,30 @@ def check_epic(fo, src, shas):
     check(got == want and sorted(loop.delivered) == [merged, merged + 3600],
           f"the #2320 table series per PR, and deliveries at the last reading or the merge, none for #3, still owed "
           f"on black-pi ({diff}, {loop.delivered})")
+    window = fo.Loop({**targets, "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["b"], "scheduled": True},
+                      "msi-ms7758": {"node": "msi-ms7758", "probes": ["d"], "scheduled": False}}, {},
+                     fo.epoch("2026-12-25T18:52:31Z"))
+    day = fo.epoch("2026-12-30T09:10:00Z") - 86400
+    for n, at, path, said in ((2441, "2026-12-29T12:40:11Z", "hosts/lenovo-21CB001PMX/configuration.nix",
+                               (("Live: PASS (51bdb7b) lenovo", "2026-12-29T13:00:01Z"),
+                                ("Live: PASS (37a3878) acer-swift", "2026-12-29T20:42:06Z"))),
+                              (2290, "2026-12-25T10:00:00Z", "modules/core/fleet.nix",
+                               (("Live: PASS (51bdb7b) lenovo", "2026-12-29T13:00:01Z"),)),
+                              (2464, "2026-12-29T14:35:23Z", "modules/core/fleet.nix",
+                               (("Live: PASS (b2c2c8e) acer-swift", "2026-12-29T14:40:28Z"),
+                                ("Live: PASS (b2c2c8e) lenovo", "2026-12-29T14:46:04Z"),
+                                ("Live: PASS (b2c2c8e) black-pi", "2026-12-29T14:46:04Z"),
+                                ("Live: PASS (b2c2c8e) msi-ms7758", "2026-12-30T08:40:00Z")))):
+        pr = {**base, "number": n, "mergedAt": at, "mergeCommit": {"oid": c3}, "files": files(path),
+              "comments": {"nodes": [{"body": b, "createdAt": t} for b, t in said]}}
+        fo.emit(fo.Out(), "nixos-config", pr, {}, src, fo.State({}, set()), 0.0, window)
+    check(window.delivered == [fo.epoch("2026-12-29T13:00:01Z"), fo.epoch("2026-12-25T10:00:00Z"),
+                               fo.epoch("2026-12-29T14:46:04Z")]
+          and sum(t >= day for t in window.delivered) == 2,
+          f"#2540, the 30 Dec window: #2441 reaches lenovo alone and is delivered at lenovo's pass 20 min after its "
+          f"merge, not at acer's 8 h on; a merge before --await-since awaited no host and is delivered at its merge, "
+          f"not at a pass read four days on; #2464 reaches every host and is delivered at its last scheduled host's pass, "
+          f"not at a reading of msi, which is not scheduled and so never awaited ({window.delivered})")
 
 
 def check_closure(fo, tmp, shas):

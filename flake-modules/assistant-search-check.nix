@@ -30,7 +30,7 @@ let
     systemd.services.assistant.environment.WEB_SEARCH_RESULT_COUNT = "3";
   };
   overridden = extend { homelab.assistant.settings.web.search.result_count = lib.mkForce 5; };
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: WEB_SEARCH_RESULT_COUNT.");
 in
 {

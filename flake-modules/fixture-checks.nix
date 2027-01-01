@@ -6,7 +6,7 @@
 }:
 let
   hosts = config.flake.nixosConfigurations;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   hm = c: c.home-manager.users.${c.sam.profile.username};
   discard = v: builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.toJSON v));
 
@@ -192,8 +192,8 @@ in
           '';
           usage-reset-pages = run "usage-reset-pages" [ pkgs.ruff pkgs.mypy ] usagePages ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/usage-reset-pages.py ${self}/scripts/test-usage-reset-pages.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
-            ${test "usage-reset-pages"} "$factsPath"
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/usage-reset-pages.py
+            ${textfilePython} ${self}/scripts/test-usage-reset-pages.py "$factsPath"
           '';
           rotate-secret = run "rotate-secret" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/rotate-secret.py ${self}/scripts/test-rotate-secret.py

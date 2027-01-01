@@ -64,7 +64,7 @@ let
     (acer.extendModules {
       modules = [ { homelab.assistant.settings.audio.tts.voice = lib.mkForce "sv_SE-nst-medium"; } ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: AUDIO_TTS_VOICE;");
 in
 {

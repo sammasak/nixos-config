@@ -220,7 +220,8 @@ let
       ];
     }).config;
   failing =
-    patch: eligible: map (a: a.message) (lib.filter (a: !a.assertion) (eval patch eligible).assertions);
+    patch: eligible:
+    config.flake.nixosConfigurations.lenovo._module.args.failedAssertions (eval patch eligible);
   rejected =
     patch: eligible:
     !(builtins.tryEval (builtins.deepSeq (eval patch eligible).homelab.artex.eligible true)).success;
