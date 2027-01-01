@@ -11,7 +11,7 @@ in
           let
             fake = pkgs.writeScript "producer" ''
               #!${pkgs.runtimeShell}
-              echo "''${0##*/} $*" >> /work/calls
+              echo "''${XDG_RUNTIME_DIR:-} ''${0##*/} $*" >> /work/calls
               [ -z "$FAIL" ] || exit 1
               printf %b "$PROM" > "$OUT"
             '';
@@ -32,7 +32,7 @@ in
 
             PROM="$rate" OUT=/var/lib/factory-outcomes/factory.prom
             ${run "github-rate"} || { echo "github-rate: failed though its producer wrote a good reading when started" >&2; exit 1; }
-            grep -qx "ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@lenovo sudo systemctl start factory-outcomes.service" work/calls
+            grep -qx " ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@lenovo sudo systemctl start factory-outcomes.service" work/calls
             FAIL=1
             if ${run "github-rate"}; then echo "github-rate: passed with its producer failing" >&2; exit 1; fi
             FAIL= PROM="factory_github_rate_read_up 1\n"
@@ -41,7 +41,7 @@ in
             rm work/calls
             PROM="$plan" OUT=/var/lib/claude-plan-metrics/claude-plan.prom
             ${run "claude-plan"} || { echo "claude-plan: failed though its producer wrote a good reading when started" >&2; exit 1; }
-            grep -qx "systemctl --user start usage-reset-pages.service" work/calls
+            grep -qx "/run/user/$(id -u) systemctl --user start usage-reset-pages.service" work/calls
             FAIL=1
             if ${run "claude-plan"}; then echo "claude-plan: passed with its producer failing" >&2; exit 1; fi
             FAIL= PROM="claude_plan_reading_up 0\n"
