@@ -163,7 +163,8 @@ in
               ) units;
               wrong = lib.attrNames (lib.filterAttrs (_: ok: !ok) starts);
             in
-            assert lib.assertMsg (lib.length (lib.attrNames units) >= 7 && wrong == [ ])
+            assert lib.assertMsg
+              (units ? adguard-textfile && lib.length (lib.attrNames units) >= 8 && wrong == [ ])
               "prom-textfile-units: lenovo's ${toString (lib.attrNames units)} must run under the prom-textfile python, which has the module the scripts import; wrong: ${toString wrong}";
             pkgs.runCommand "prom-textfile-units" { } "touch $out";
           shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''

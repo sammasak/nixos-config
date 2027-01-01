@@ -52,12 +52,14 @@ let
       ADGUARD = ${if adguard then "True" else "False"}
       FILES = ["/run/journal-metrics/journal.prom", "/run/node-exporter-textfile/nixos.prom"] + (["/run/node-exporter-textfile/adguard.prom"] if ADGUARD else [])
       units = "journal-metrics.service" + (" adguard-textfile.service" if ADGUARD else "")
-      out = subprocess.run(
+      done = subprocess.run(
           ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
            f"deploy@{sys.argv[1]}",
            f"sudo systemctl start {units} && stat -c '%a %Y' {' '.join(FILES)} && stat -c %Y /run/current-system && readlink /run/current-system && cat {' '.join(FILES)}"],
-          capture_output=True, text=True, timeout=120, check=True,
-      ).stdout.splitlines()
+          capture_output=True, text=True, timeout=120, check=False,
+      )
+      assert done.returncode == 0, (done.returncode, done.stderr)
+      out = done.stdout.splitlines()
       n = len(FILES)
       stats = [line.split() for line in out[:n]]
       switch = int(out[n])
@@ -172,7 +174,7 @@ in
               lib.replaceStrings [ "success 1" ] [ "success 0" ] good
             }' $'${lib.replaceStrings [ "toplevel=\"abc\"" ] [ "toplevel=\"old\"" ] good}' $'${
               lib.replaceStrings [ nixos ] [ "" ] good
-            }' $'${good}homelab_nixos_textfile_failed{reason="version-unreadable"} 1\n' ""; do
+            }' $'${good}homelab_nixos_textfile_failed{reason="version-unreadable"} 1\n' $'${good}${lib.head (lib.splitString "\n" nixos)}\n' ""; do
               if REPLY="$reply" ${check false} host; then echo "textfile-writers: passed on $reply" >&2; exit 1; fi
             done
             for reply in $'${lib.replaceStrings [ "644 150" ] [ "600 150" ] lenovo}' $'${

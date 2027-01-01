@@ -9,7 +9,7 @@
         nixos-textfile =
           pkgs.runCommand "nixos-textfile-test"
             {
-              nativeBuildInputs = [ (pkgs.callPackage ../pkgs/prom-textfile/package.nix { }) ];
+              nativeBuildInputs = [ pkgs.python3 ];
             }
             ''
               python3 -I ${../scripts/test-nixos-textfile.py} ${
