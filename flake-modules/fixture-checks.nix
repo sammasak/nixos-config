@@ -155,14 +155,15 @@ in
           prom-textfile-units =
             let
               units = lib.filterAttrs (
-                n: _: builtins.match "(nav-metrics|shunt-metrics|worker-snapshot-dev[0-9]+@).*" n != null
+                n: _:
+                builtins.match "(nav-metrics|shunt-metrics|adguard-textfile|worker-snapshot-dev[0-9]+@).*" n != null
               ) hosts.lenovo.config.systemd.services;
               starts = lib.mapAttrs (
                 _: u: lib.hasPrefix "${textfilePython} -I " (toString u.serviceConfig.ExecStart)
               ) units;
               wrong = lib.attrNames (lib.filterAttrs (_: ok: !ok) starts);
             in
-            assert lib.assertMsg (lib.length (lib.attrNames units) >= 6 && wrong == [ ])
+            assert lib.assertMsg (lib.length (lib.attrNames units) >= 7 && wrong == [ ])
               "prom-textfile-units: lenovo's ${toString (lib.attrNames units)} must run under the prom-textfile python, which has the module the scripts import; wrong: ${toString wrong}";
             pkgs.runCommand "prom-textfile-units" { } "touch $out";
           shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
