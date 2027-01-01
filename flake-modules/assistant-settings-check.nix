@@ -27,7 +27,7 @@ let
         module
       ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   rendered =
     c:
     acer.pkgs.openWebuiSettings.render {

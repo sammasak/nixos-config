@@ -15,7 +15,7 @@ let
     };
   flake = config.flake.seventhFlake;
   host = h: flake.nixosConfigurations.${h}.config;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   expect = name: ok: lib.assertMsg ok "seventh-host: ${name}";
   seventh = c: c.sam.fleet.hosts.seventh.address;
   jobs =

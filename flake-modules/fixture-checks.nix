@@ -6,7 +6,7 @@
 }:
 let
   hosts = config.flake.nixosConfigurations;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   hm = c: c.home-manager.users.${c.sam.profile.username};
   discard = v: builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.toJSON v));
 

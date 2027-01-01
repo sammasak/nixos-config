@@ -16,7 +16,7 @@ let
   };
   addresses = lib.mapAttrs (_: h: [ h.address ] ++ h.extraAddresses) lenovo.sam.fleet.hosts;
   egressOnVeths = map (p: p.port) (lib.filter (p: p.interface == "ve-+" && p.proto == "tcp") public);
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   firewallLib = import ../lib/firewall.nix lib;
   extend = host: modules: (hosts.${host}.extendModules { inherit modules; }).config;
   netOf =
