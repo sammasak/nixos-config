@@ -747,6 +747,12 @@ with tempfile.TemporaryDirectory() as t:
     check("a failed comment read refuses the proof, no check run",
           (p.returncode, body, "REFUSED: #101 its comments unread: no check run" in p.stdout, ran.exists(),
            "state=failure" in gh_runs.read_text()), (1, "", True, False, True))
+    p, body = survival(101, ["Slot: s-imp\nJob: fix\nTask: nixos-config-101", "Done: PR #101", "Freed: s-imp",
+                             "Slot: s-imp\nJob: review\nTask: nixos-config-101",
+                             f"Grade: 9/10 (head {firsts[101][:12]}){ev}\n\n-- s-imp", "Freed: s-imp"])
+    check("a merge of main into a head its fixer graded is refused before any check (#1935)",
+          (p.returncode, "REFUSED: #101 graded by s-imp, which holds an implement or fix claim" in p.stdout, ran.exists()),
+          (1, True, False))
     p, body = survival(107, [f"Grade: 9/10 (head {single[:12]}){ev}"])
     check("a single-parent head graded 9 is proved and posts no survival line",
           (p.returncode, body, "grade survives" in p.stdout, ran.exists()), (0, "", False, True))
@@ -783,11 +789,10 @@ with tempfile.TemporaryDirectory() as t:
     check("a success prints the merge comment and, before the rc line, the merge line on that head and tree (#1935)",
           (lines[-2], "merge comment:" in p.stdout,
            f"- grade: Grade: 9/10 (head {gheads[121]}) signed by s-rev" in p.stdout, "pr merge" in gh_runs.read_text()),
-          (f'merge: git fetch -q origin main && [ "$(git merge-tree --write-tree origin/main {gheads[121]})" = {tree121} ] '
+          (f'merge: git fetch -q origin main refs/pull/121/head && [ "$(git merge-tree --write-tree origin/main {gheads[121]})" = {tree121} ] '
            f"&& gh pr merge 121 -R sammasak/nixos-config --squash --match-head-commit {gheads[121]}", True, True, False))
     at = tmp / "merge-at"
     git(tmp, "clone", "-q", str(gate), str(at))
-    git(at, "fetch", "-q", "origin", "refs/pull/121/head")
     line = lines[-2].removeprefix("merge: ")
     gh_runs.unlink(missing_ok=True)
     ran_line = subprocess.run(["bash", "-c", line], cwd=at, env={**GIT_ENV, "PATH": f"{tmp / 'bin'}:{GIT_ENV['PATH']}"},
@@ -849,6 +854,10 @@ with tempfile.TemporaryDirectory() as t:
               (p.returncode, "REFUSED: #133 the implement claim of s-impl has no Freed: after it" in p.stdout,
                gate_ran.exists()), (want, not freed_issue, freed_issue))
     Path(f"{grades}-902").unlink()
+    p = graded(132, ["Slot: s-old\nJob: fix\nTask: nixos-config-132", "Freed: s-old", review, signed], freed=False)
+    check("the newest claim is the one that needs its Freed:, not an older freed one",
+          (p.returncode, "REFUSED: #132 the review claim of s-rev has no Freed: after it" in p.stdout,
+           gate_ran.exists()), (1, True, False))
     Path(f"{gh_body}-fail").touch()
     p = graded(121, [review, signed])
     Path(f"{gh_body}-fail").unlink()
@@ -870,6 +879,7 @@ with tempfile.TemporaryDirectory() as t:
            gate_ran.read_text() if gate_ran.exists() else None,
            re.findall(r"statuses/(\w+) -f state=(\w+)", gh_runs.read_text()) if gh_runs.exists() else None),
           (1, True, True, "run\n", [(gheads[123], "failure"), (gheads[121], "success")]))
+    check("a --batch success prints no merge line", ("merge comment:" in p.stdout, "merge: " in p.stdout), (False, False))
     for n in (*range(121, 134), 900):
         Path(f"{grades}-{n}").unlink(missing_ok=True)
 

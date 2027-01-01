@@ -84,7 +84,10 @@ without --batch posts none, its tree is no single head's, nor does a host withou
 checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
 <first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
-not. After a success posted for one PR, not a --batch member, it prints `merge comment:` with the grade it read (or prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main && [ "$(git merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit <head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+not. After a success posted for one PR, not a --batch member, it prints `merge comment:` with the grade it read (or
+prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main refs/pull/N/head && [ "$(git
+merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit
+<head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
 
 Before any check, push-eval or lint, and without --pin, it reads each PR's sammasak comments with gh and refuses a
 PR, printed `REFUSED: #N <reason>: no check run` with a failure status described `REFUSED <reason>` on its head
@@ -756,6 +759,7 @@ def admitted(clone: Path, repo: str, n: int) -> str:
     if (bodies := comments(clone, repo, n)) is None:
         return "its comments unread"
     why, seen = grade(bodies, head)
+    signer = seen
     parents = git(clone, "rev-list", "--parents", "-n", "1", head).stdout.split()[1:]
     if why.startswith("no grade") and len(parents) == 2 and not (first := grade(bodies, parents[0]))[0]:
         remerge = git(clone, "show", "--remerge-diff", "--format=", head)
@@ -768,12 +772,13 @@ def admitted(clone: Path, repo: str, n: int) -> str:
         why, seen = ("" if not up and not remerge.returncode and not remerge.stdout else
                      f"{why}, and its merge of main is no survival of the first parent's grade"), \
             f"{first[1]} on first parent {parents[0][:12]}, second parent on origin/main, remerge-diff empty"
+        signer = first[1]
     if why:
         return why
     why, lists = linked(clone, repo, n, bodies)
     if why:
         return why
-    slot = re.search(r"signed by (\S+)$", seen)
+    slot = re.search(r"signed by (\S+)$", signer)
     if slot and any((c := pick.CLAIM.fullmatch(b)) and c.group(1) == slot.group(1) and c.group(2) in ("implement", "fix")
                     for b in (b for x in lists for b in x)):
         return f"graded by {slot.group(1)}, which holds an implement or fix claim on it or its issue"
@@ -1027,7 +1032,7 @@ def merge_line(clone: Path, a: argparse.Namespace, n: int, head: str, desc: str,
     print(f"merge comment:\nMerged by prove-pr's merge line on main {main}:\n- grade: {grade}\n"
           f"- proof: prove/pr-plus-main success on {head} ({desc})\n"
           f"- tree: `git merge-tree --write-tree origin/main {head}` must print {full} (tree={tree})")
-    print(f"merge: git fetch -q origin main && [ \"$(git merge-tree --write-tree origin/main {head})\" = {full} ] && "
+    print(f"merge: git fetch -q origin main refs/pull/{n}/head && [ \"$(git merge-tree --write-tree origin/main {head})\" = {full} ] && "
           f"gh pr merge {n} -R sammasak/{a.repo} --squash --match-head-commit {head}")
 
 
