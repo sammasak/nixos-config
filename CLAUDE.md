@@ -9,50 +9,13 @@ A NixOS + Home Manager configuration repository using **flake-parts**. Manages L
 ## Build & Deploy Commands
 
 ```bash
-# ── Verification: devenv tasks, also run by the git hooks. nixos:qa runs every gate; most
-#    gates also have their own nixos:* task, listed with descriptions in devenv.nix `tasks`. ──
-devenv tasks run nixos:qa           # lints, secrets-verify, the probe, then the tests; on asus the slowest tests run side by side
-just check-commit <40-hex sha> <check>...   # build checks.x86_64-linux.<check> of a pushed commit on acer (CHECK_BUILDER=msi-ms7758 by day) and post a check/<check> commit status each; exit 1 if any failed
-devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
-# Hooks, the full gate, parity and the gate runner: docs/gate-and-deploy.md. The push runs lints only and owes
-# the full gate to `flake-check.timer` on acer; before merging a risky change, `just check-commit` its checks.
-
-nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
-                                    # in CI mode (nixos:fmt-check), so an unformatted file fails the gate
-
-# Or manually verify specific host:
-nix build .#nixosConfigurations.<hostname>.config.system.build.toplevel --no-link
-
-# QEMU proof (a package, not a check):
-nix build -L .#packages.x86_64-linux.rf-hwsim-dataplane
-
-# ── Deployment (switch is plain nixos-rebuild; build/diff use nh) ──
-just switch [HOST]            # Build and activate
-just build  [HOST]            # Build only
-just diff   [HOST]            # Build and print the package diff vs the running system
-
-# Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
-# rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
-just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (its timer: deployUnits.deployerCalendar); just switch writes no deploy record
-#   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
-#   inside it
-just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
-                              # and the closure diff vs the running system; activates nothing, and exits
-                              # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
-just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); BREAK=1 must fail. The VM tests are
-                              # flake checks, so the gate boots them when their inputs change
+devenv tasks run nixos:qa                  # every gate; hooks, tasks, full gate and the rest: docs/gate-and-deploy.md
+just check-commit <40-hex sha> <check>...  # build checks.x86_64-linux.<check> of a pushed commit on acer, post check/<check>
+nix fmt                                    # nixfmt; nixos:qa fails an unformatted file
+just deploy HOST                           # start lenovo's deploy-HOST.service and wait for its result
+just dry-activate HOST                     # the units a switch would touch and the closure diff; activates nothing
 ```
-
-Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
-builds through msi, so a deploy that builds runs only in msi's window; one whose closure is built runs without msi).
-naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
-brings it back.
-`HOST` is the **flake attribute**, which for lenovo is not its hostname — the
-`host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
-the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
-
-Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model;
-asus = Paddock and Pi agents (#1209, #1210).
+`HOST` is the flake attribute, required by `deploy` and `dry-activate`; hosts are `flake-modules/hosts.nix`'s entries.
 
 ## Architecture
 

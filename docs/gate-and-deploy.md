@@ -16,6 +16,31 @@ deadnix) and `nixos-lint-shell` (shellcheck). Statix, deadnix and shellcheck com
 hook; the formatter is the flake's own, as in `nix fmt`. The hook's other steps, secrets-verify among them, and the
 commit-msg rules are not in it (#1754).
 
+## Other commands
+
+- `devenv tasks run nixos:qa` runs every gate: lints, secrets-verify, the probe, then the tests; on asus the slowest
+  tests run side by side. Most gates also have their own `nixos:*` task, listed with descriptions in devenv.nix `tasks`.
+- `devenv tasks run nixos:workers-eval-test` runs `scripts/test-workers-eval.py`; run it only so (it needs caddy and
+  nft on PATH), never as bare python.
+- `just check-commit` builds on `CHECK_BUILDER`, the Justfile's `check-builder`, acer-swift unless the caller's
+  environment sets it.
+- `nix fmt` runs nixfmt over every `.nix` file except the `flake-modules/hosts.nix` table; nixos:qa runs it in CI mode
+  (`nixos:fmt-check`).
+- One host by hand: `nix build .#nixosConfigurations.<hostname>.config.system.build.toplevel --no-link`. The QEMU
+  proof is a package, not a check: `nix build -L .#packages.x86_64-linux.rf-hwsim-dataplane`.
+- `just switch [HOST]` (plain nixos-rebuild), `just build [HOST]` and `just diff [HOST]` (nh: the package diff vs the
+  running system), and `audit-candidate`, default `HOST` to the machine they run on: the Justfile's `host` variable maps
+  lenovo's hostname to its flake attribute. `deploy` and `dry-activate` always need it. `just switch` writes no
+  deploy record.
+- `just deploy HOST`: the nodes are `flake-modules/hosts.nix`'s entries, and a host with a power window
+  (`modules/core/fleet.nix`) deploys only inside it (the deploy units, below). black-pi is aarch64: evaluated but not
+  built on x86 hosts (the Pis, below).
+- `just dry-activate HOST` builds and copies like a deploy, then prints the units a switch would
+  stop/restart/reload/start and the closure diff vs the running system; it activates nothing, and exits non-zero when
+  the dry activation fails (it reruns it: deploy-rs ignores the status).
+- `just role-vm-test [BREAK=1]` boots the runtime-host role in QEMU (msi only); `BREAK=1` must fail. The VM tests are
+  flake checks, so the gate boots them when their inputs change.
+
 ## Hooks
 
 The shims in `.githooks/` (core.hooksPath) run prek on the checkout's `.pre-commit-config.yaml`, which entering the
