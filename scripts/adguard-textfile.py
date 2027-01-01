@@ -5,9 +5,10 @@ totals cover AdGuard's statistics interval, not a counter's lifetime: they are g
 send leaves its series out, as does a statistics call that fails; an unreachable API writes homelab_dns_up 0 alone.
 Usage: adguard-textfile.py URL OUT"""
 import json
-import os
 import sys
 import urllib.request
+
+import prom_textfile
 
 url, out = sys.argv[1].rstrip("/"), sys.argv[2]
 lines = []
@@ -45,8 +46,4 @@ if stats:
     hourly = stats.get("dns_queries")
     if stats.get("time_units") == "hours" and isinstance(hourly, list) and hourly:
         gauge("queries_this_hour", hourly[-1])
-tmp = out + ".tmp"
-with open(tmp, "w") as f:
-    f.write("\n".join(lines) + "\n")
-os.chmod(tmp, 0o644)
-os.replace(tmp, out)
+prom_textfile.write(out, "\n".join(lines) + "\n")

@@ -43,6 +43,35 @@ let
       assert mode == "644" and int(written) >= int(out[1]), out
       assert sorted(out[2:]) == sorted(f'agent_nav_collector_section_failed{{section="{s}"}} 0' for s in ("scan", "stretches", "misses", "rereads", "cost")), out
     '';
+  textfileWriters =
+    pkgs: ssh: adguard:
+    pkgs.writers.writePython3Bin "textfile-writers" { flakeIgnore = [ "E501" ]; } ''
+      import subprocess
+      import sys
+
+      ADGUARD = ${if adguard then "True" else "False"}
+      FILES = ["/run/journal-metrics/journal.prom", "/run/node-exporter-textfile/nixos.prom"] + (["/run/node-exporter-textfile/adguard.prom"] if ADGUARD else [])
+      units = "journal-metrics.service" + (" adguard-textfile.service" if ADGUARD else "")
+      done = subprocess.run(
+          ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+           f"deploy@{sys.argv[1]}",
+           f"sudo systemctl start {units} && stat -c '%a %Y' {' '.join(FILES)} && stat -c %Y /run/current-system && readlink /run/current-system && cat {' '.join(FILES)}"],
+          capture_output=True, text=True, timeout=120, check=False,
+      )
+      assert done.returncode == 0, (done.returncode, done.stderr)
+      out = done.stdout.splitlines()
+      n = len(FILES)
+      stats = [line.split() for line in out[:n]]
+      switch = int(out[n])
+      toplevel = out[n + 1].rsplit("/", 1)[-1].split("-", 1)[0]
+      body = out[n + 2:]
+      assert [m for m, _ in stats] == ["644"] * n, out
+      assert int(stats[0][1]) >= switch and "homelab_journal_metrics_collection_success 1" in body, out
+      info = [line for line in body if line.startswith("homelab_nixos_info{")]
+      assert len(info) == 1 and f'toplevel="{toplevel}"}}' in info[0], out
+      assert not [line for line in body if line.startswith("homelab_nixos_textfile_failed")], out
+      assert not ADGUARD or (int(stats[2][1]) >= switch and "homelab_dns_up 1" in body), out
+    '';
   assistantModelsBound = 60;
   assistantModels =
     pkgs: ssh: bound: listen:
@@ -126,6 +155,35 @@ in
             done
             touch $out
           '';
+        live-check-textfile-writers =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\n";
+            check = adguard: lib.getExe (textfileWriters pkgs ssh adguard);
+            journal = "homelab_journal_metrics_collection_success 1\n";
+            nixos = "homelab_nixos_info{version=\"26.11\",toplevel=\"abc\"} 1\nhomelab_nixos_generation 7\n";
+            good = "644 200\n644 90\n100\n/nix/store/abc-nixos-system-host\n${journal}${nixos}";
+            dns = "homelab_dns_up 1\n";
+            lenovo = "644 200\n644 90\n644 150\n100\n/nix/store/abc-nixos-system-host\n${journal}${nixos}${dns}";
+          in
+          pkgs.runCommand "live-check-textfile-writers" { } ''
+            REPLY=$'${good}' ${check false} host
+            REPLY=$'${lenovo}' ${check true} host
+            for reply in $'${lib.replaceStrings [ "644 200" ] [ "600 200" ] good}' $'${
+              lib.replaceStrings [ "644 90" ] [ "600 90" ] good
+            }' $'${lib.replaceStrings [ "644 200" ] [ "644 99" ] good}' $'${
+              lib.replaceStrings [ "success 1" ] [ "success 0" ] good
+            }' $'${lib.replaceStrings [ "toplevel=\"abc\"" ] [ "toplevel=\"old\"" ] good}' $'${
+              lib.replaceStrings [ nixos ] [ "" ] good
+            }' $'${good}homelab_nixos_textfile_failed{reason="version-unreadable"} 1\n' $'${good}${lib.head (lib.splitString "\n" nixos)}\n' ""; do
+              if REPLY="$reply" ${check false} host; then echo "textfile-writers: passed on $reply" >&2; exit 1; fi
+            done
+            for reply in $'${lib.replaceStrings [ "644 150" ] [ "600 150" ] lenovo}' $'${
+              lib.replaceStrings [ "644 150" ] [ "644 99" ] lenovo
+            }' $'${lib.replaceStrings [ dns ] [ "homelab_dns_up 0\n" ] lenovo}' $'${good}'; do
+              if REPLY="$reply" ${check true} host; then echo "textfile-writers adguard: passed on $reply" >&2; exit 1; fi
+            done
+            touch $out
+          '';
         live-check-assistant-models =
           let
             ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
@@ -150,13 +208,14 @@ in
     let
       host-healthy = hostHealthy pkgs (lib.getExe' pkgs.openssh "ssh");
       nav-metrics = navMetrics pkgs (lib.getExe' pkgs.openssh "ssh");
+      textfile-writers = textfileWriters pkgs (lib.getExe' pkgs.openssh "ssh") false;
     in
     {
-      black-pi = { inherit host-healthy; };
-      msi-ms7758 = { inherit host-healthy nav-metrics; };
-      asus-b460m = { inherit host-healthy nav-metrics; };
+      black-pi = { inherit host-healthy textfile-writers; };
+      msi-ms7758 = { inherit host-healthy nav-metrics textfile-writers; };
+      asus-b460m = { inherit host-healthy nav-metrics textfile-writers; };
       acer-swift = {
-        inherit host-healthy nav-metrics;
+        inherit host-healthy nav-metrics textfile-writers;
         open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
           import subprocess
           import sys
@@ -294,6 +353,7 @@ in
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
         inherit host-healthy nav-metrics;
+        textfile-writers = textfileWriters pkgs (lib.getExe' pkgs.openssh "ssh") true;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }

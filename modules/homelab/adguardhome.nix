@@ -36,7 +36,9 @@ let
   webPort = 3003;
   webAddress = "127.0.0.1:${toString webPort}";
   textfile = "/run/node-exporter-textfile/adguard.prom";
-  writer = "${pkgs.python3}/bin/python3 -I ${../../scripts/adguard-textfile.py}";
+  writer = "${
+    lib.getExe (pkgs.callPackage ../../pkgs/prom-textfile/package.nix { })
+  } -I ${../../scripts/adguard-textfile.py}";
   # every fleet name answers its LAN address, and none is served as loopback (NixOS maps this host's own name to
   # 127.0.0.2 in /etc/hosts, which AdGuard would otherwise answer the whole LAN from)
   fleet = config.sam.fleet.hosts;

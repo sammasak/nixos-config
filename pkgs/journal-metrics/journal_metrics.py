@@ -14,11 +14,12 @@ import http.client
 import os
 import re
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import prom_textfile
 
 MAX_BYTES = 1 << 20
 RETRIED = {408, 429, 500, 502, 503, 504}
@@ -164,15 +165,7 @@ def render(values: dict[str, float] | None) -> str:
 
 
 def publish(directory: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(prefix=".journal-output.", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, directory / "journal.prom")
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    prom_textfile.write(str(directory / "journal.prom"), text)
 
 
 def main(argv: list[str]) -> int:
