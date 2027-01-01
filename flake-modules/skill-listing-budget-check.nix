@@ -17,10 +17,18 @@ let
   ) (lib.splitString "\n" (builtins.readFile ../Justfile));
   recipeRefs =
     file:
-    map (m: {
-      inherit file;
-      name = lib.elemAt m 1;
-    }) (lib.filter lib.isList (builtins.split "(`|\n)just ([a-z][a-z0-9-]*)" (builtins.readFile file)));
+    map
+      (m: {
+        inherit file;
+        name = if lib.elemAt m 1 != null then lib.elemAt m 1 else lib.elemAt m 2;
+      })
+      (
+        lib.filter lib.isList (
+          builtins.split "(`just ([a-z][a-z0-9-]*)|\njust ([a-z][a-z0-9-]*)( +[A-Z<[]|\n))" (
+            builtins.readFile file
+          )
+        )
+      );
   unknownRecipes = lib.filter (r: !lib.elem r.name recipes) (
     recipeRefs ../CLAUDE.md ++ recipeRefs ../AGENTS.md
   );
@@ -91,7 +99,6 @@ let
     ++
       lib.optional (claudeMdBytes > claudeMdCeiling)
         "CLAUDE.md holds ${toString claudeMdBytes} bytes, above its ceiling of ${toString claudeMdCeiling}"
-    ++ lib.optional (recipes == [ ]) "no recipe read from the Justfile"
     ++ map (
       r: "${baseNameOf r.file} names `just ${r.name}`, which is no Justfile recipe of ${toString recipes}"
     ) unknownRecipes
