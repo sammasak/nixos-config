@@ -66,6 +66,10 @@ Checked on an acer slot on 2026-12-07 against the installed `claude-code-2.1.311
 
   A failed read writes `claude_usage_read_ok 0` and drops the stale values, so the dashboard shows unknown
   instead of the last good number.
+
+  The two plan windows are written today from the status line's cache instead, by `scripts/usage-reset-pages.py`
+  (#2100): `claude_plan_used_ratio{window="five_hour|seven_day"}` (0 to 1), `claude_plan_resets_at_timestamp_seconds`,
+  `claude_plan_reading_timestamp_seconds` and `claude_plan_reading_up`; the `get_usage` timer above is not built.
 - *Slot hosts, the account figure from live traffic:* add `log` to the `anthropic` egress site. Keep the
   Authorization header out of the log. A small exporter then keeps the last `-7d-utilization`, `-5h-utilization`
   and resets per host. These are the same account numbers seen from the other side, so the two series must agree
