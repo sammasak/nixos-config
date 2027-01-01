@@ -355,7 +355,7 @@ let
     ${pkgs.python3}/bin/python scripts/test-shipping-metrics.py
   '';
   navMetricsTest = gate "nav-metrics-test" [ pkgs.python3 ] ''
-    ${pkgs.python3}/bin/python scripts/test-nav-metrics.py
+    ${lib.getExe (pkgs.callPackage ./pkgs/prom-textfile/package.nix { })} scripts/test-nav-metrics.py
   '';
   waitMetricsTest =
     gate "wait-metrics-test"

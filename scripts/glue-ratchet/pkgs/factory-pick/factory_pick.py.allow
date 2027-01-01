@@ -28,3 +28,4 @@ python	+39	#2527	the prove pane read for the PRs its prove-pr.py argv names, ctr
 python	+3	#2582	the picker's own host addressed by plain herdr, with no --machine, so lenovo's night slots from #2521 are read and launched on (#2582); retire with the base row
 python	+14	#2595	the Lingering: count of an idle-restart its ExecCondition skipped with ~/work empty, and on the next pass the stop of the guest's user.slice and one more idle-restart, a refused stop posted Stuck: naming user.slice, so a backgrounded Claude session cannot hold a finished slot (acer dev1, 31 Dec, #2595); retire with the base row
 python	+9	#2624	the light-review slot kind: a review alone, of a skills PR or a nixos-config PR whose files, read for it, are each prove-pr's PROSE, for a slot too small for a host evaluation (asus, #2624); retire with the base row
+python	+1	#2293	FLOOR, the ADR 0104 stage-floor paths PROTECTED misses, shared with prove-pr (#2293); retire with the base row

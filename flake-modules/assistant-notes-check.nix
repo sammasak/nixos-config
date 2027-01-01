@@ -5,7 +5,7 @@ let
   inherit (hosts) lenovo;
   budget = import ../lib/assistant-budget.nix lib;
   with' = host: extra: (host.extendModules { modules = [ extra ]; }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   env = c: c.systemd.services.assistant.environment;
   connections = c: builtins.fromJSON (env c).TOOL_SERVER_CONNECTIONS;
   notesOnly = c: lib.filter (x: x.info.id == "notes") (connections c);

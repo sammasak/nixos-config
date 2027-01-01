@@ -993,9 +993,13 @@ in
                 lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
               } -I ${../scripts/fork-metrics.py} --list > fork.prom
               # the devTools hosts' navigation textfile (modules/homelab/nav-metrics.nix)
-              python3 -I ${../scripts/nav-metrics.py} --list > nav.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/nav-metrics.py} --list > nav.prom
               # lenovo's Shunt textfile (modules/homelab/shunt-metrics.nix)
-              python3 -I ${../scripts/shunt-metrics.py} --list > shunt.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/shunt-metrics.py} --list > shunt.prom
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
               } -I ${../scripts/herdr-metrics.py} --list > herdr.prom

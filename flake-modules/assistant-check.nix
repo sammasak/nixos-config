@@ -15,7 +15,7 @@ let
         module
       ];
     }).config;
-  messages = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  messages = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   failed =
     env:
     messages (extended {

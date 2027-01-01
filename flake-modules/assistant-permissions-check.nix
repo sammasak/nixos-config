@@ -41,7 +41,7 @@ let
     );
     systemd.services.assistant.environment.USER_PERMISSIONS_CHAT_TTS = "False";
   };
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded = lib.any (
     lib.hasInfix "overrides a pinned Open WebUI setting: USER_PERMISSIONS_CHAT_TTS;"
   );

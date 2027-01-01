@@ -41,7 +41,9 @@ let
   };
   relations = import ../modules/homelab/llm-gateway-asus.nix { inherit lib; };
   port = toString facts.paddockPort;
-  failing = assertions: map (a: a.message) (lib.filter (a: !a.assertion) assertions);
+  failing =
+    assertions:
+    config.flake.nixosConfigurations.lenovo._module.args.failedAssertions { inherit assertions; };
   execStart =
     settings:
     "${lib.getExe pkgs.llmGateway} ${(pkgs.formats.toml { }).generate "llm-gateway.toml" settings}";

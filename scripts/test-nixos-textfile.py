@@ -50,7 +50,7 @@ def run(root: str, system: str, prof: str) -> dict[str, object]:
     out = os.path.join(root, "out-" + os.path.basename(prof))
     os.makedirs(out, exist_ok=True)
     pathlib.Path(out, "nixos.prom").write_text(PREVIOUS)
-    argv = ["bash", TOOL] if CAPTURE else [sys.executable, "-I", TOOL]
+    argv = ["bash", TOOL] if CAPTURE else [TOOL]
     p = subprocess.run([*argv, out, system, prof], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C.UTF-8"})
     files = sorted(os.listdir(out))
     return {"rc": p.returncode, "prom": pathlib.Path(out, "nixos.prom").read_text(), "files": files}
@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory() as root:
     os.makedirs(ro)
     os.chmod(ro, 0o555)
     a = os.path.join(root, "store", "aaaa1111-nixos-system-host-26.11")
-    p = subprocess.run([sys.executable, "-I", TOOL, ro, a, os.path.join(root, "p1")], capture_output=True, text=True)
+    p = subprocess.run([TOOL, ro, a, os.path.join(root, "p1")], capture_output=True, text=True)
     os.chmod(ro, 0o755)
     check(p.returncode == 1 and "cannot write" in p.stderr if os.geteuid() != 0 else True,
           f"an unwritable directory exits 1 and says why ({p.returncode}, {p.stderr.strip()[:120]!r})")

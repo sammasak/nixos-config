@@ -117,6 +117,14 @@ PROTECTED = re.compile(r"(?i)(?:.*/)?(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|global-c
                        r"|flake-modules/(?:exec-pool-push-filter|worker-start|factory-machine)-check\.nix"
                        r"|modules/homelab/factory-(?:pick|outcomes)\.nix"
                        r"|flake-modules/factory-pick-check\.nix)(?:\.allow)?")
+FLOOR = re.compile(r"modules/homelab/(?:edge\.nix|authentik(?:\.nix|-offhost\.nix|/.*)|access/.*|adguardhome\.nix"
+                   r"|tailscale\.nix|acme\.nix|ntfy(?:-topics)?\.nix|failure-pages\.nix|monitoring/alertmanager\.nix"
+                   r"|postgresql\.nix|sqlite-backup\.(?:nix|py)|deploy-units\.nix)|pkgs/authentik/.*"
+                   r"|modules/hardware/disko[^/]*\.nix|flake-modules/(?:hosts|deploy)\.nix|pkgs/patches/deploy-rs[^/]*\.patch"
+                   r"|modules/roles/.*|scripts/rotate-secret\.py|Justfile"
+                   r"|flake-modules/(?:[^/]*(?:checks?|test)|llm-bench|seventh-host)\.nix|modules/homelab/flake-check\.nix"
+                   r"|pkgs/flake-check/.*|lib/python-check\.nix|scripts/(?:check-[^/]+|lint-[^/]+|path-pointers\.awk|gate-probe\.nix)"
+                   r"|(?:.*/)?[^/]+\.allow|(?:.*/)?[^/]*baseline[^/]*\.json|statix\.toml|\.gitattributes")
 PROSE = re.compile(r"README\.md|CHANGELOG\.md|docs/.*\.md")
 LIGHT, SKILLS = "light-review", f"{AUTHOR}/skills"
 NO_EVAL = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"

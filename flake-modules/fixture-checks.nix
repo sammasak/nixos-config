@@ -6,7 +6,7 @@
 }:
 let
   hosts = config.flake.nixosConfigurations;
-  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   hm = c: c.home-manager.users.${c.sam.profile.username};
   discard = v: builtins.fromJSON (builtins.unsafeDiscardStringContext (builtins.toJSON v));
 
@@ -152,10 +152,25 @@ in
           )
         ) hosts
         // {
+          prom-textfile-units =
+            let
+              units = lib.filterAttrs (
+                n: _:
+                builtins.match "(nav-metrics|shunt-metrics|adguard-textfile|worker-snapshot-dev[0-9]+@).*" n != null
+              ) hosts.lenovo.config.systemd.services;
+              starts = lib.mapAttrs (
+                _: u: lib.hasPrefix "${textfilePython} -I " (toString u.serviceConfig.ExecStart)
+              ) units;
+              wrong = lib.attrNames (lib.filterAttrs (_: ok: !ok) starts);
+            in
+            assert lib.assertMsg
+              (units ? adguard-textfile && lib.length (lib.attrNames units) >= 8 && wrong == [ ])
+              "prom-textfile-units: lenovo's ${toString (lib.attrNames units)} must run under the prom-textfile python, which has the module the scripts import; wrong: ${toString wrong}";
+            pkgs.runCommand "prom-textfile-units" { } "touch $out";
           shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/shunt-metrics.py ${self}/scripts/test-shunt-metrics.py
-            mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
-            ${test "shunt-metrics"}
+            MYPYPATH=${../pkgs/prom-textfile} mypy --strict --cache-dir="$TMPDIR/mypy" ${self}/scripts/shunt-metrics.py
+            ${textfilePython} ${self}/scripts/test-shunt-metrics.py
           '';
           herdr-metrics = run "herdr-metrics" [ pkgs.ruff pkgs.mypy ] { } ''
             ruff check --isolated --no-cache --select E4,E7,E9,F,B ${self}/scripts/herdr-metrics.py ${self}/scripts/test-herdr-metrics.py
