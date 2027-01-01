@@ -254,6 +254,10 @@ METRICS = {
     "item than the one that launched them.",
     "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
     "launched and closed items and its start (UTC).",
+    "factory_github_rate_remaining": "Requests left in the current window of a GitHub API rate limit (core: REST, "
+    "graphql) of the owner's login, as gh api rate_limit reads it on the deployer.",
+    "factory_github_rate_limit": "Requests a window of that GitHub API rate limit allows.",
+    "factory_github_rate_reset_timestamp_seconds": "Unix time that window resets.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -522,6 +526,20 @@ def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) 
         raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
     repository: dict[str, Any] = json.loads(r.stdout)["data"]["repository"]
     return repository
+
+
+def rate() -> dict[str, tuple[float, float, float]]:
+    """Remaining, limit and reset of the owner's core and graphql rate limits; the call itself costs none."""
+    argv = ["gh", "api", "rate_limit"]
+    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 20))
+    if r.returncode != 0:
+        raise RuntimeError(f"gh api rate_limit: rc {r.returncode}: {r.stderr.strip()[-300:]}")
+    found = json.loads(r.stdout)["resources"]
+    read = {k: (float(found[k]["remaining"]), float(found[k]["limit"]), float(found[k]["reset"]))
+            for k in ("core", "graphql")}
+    if any(not 0 <= left <= cap or cap <= 0 for left, cap, _ in read.values()):
+        raise ValueError(f"gh api rate_limit: remaining outside 0..limit: {read}")
+    return read
 
 
 def mine(nodes: list[dict[str, Any]], login: str) -> list[dict[str, Any]]:
@@ -1346,6 +1364,16 @@ def main(argv: list[str] | None = None) -> int:
                             ("factory_pool_recent_branch_without_pr_oldest_seconds", now.timestamp() - min(
                                 (h for h in heads if now.timestamp() - h < 14 * 24 * 3600), default=now.timestamp()))):
             out.add(name, value, repo=repo)
+    try:
+        limits = rate()
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        print(f"factory-outcomes: github rate: {e}", file=sys.stderr)
+        limits = {}
+    out.add("factory_outcomes_source_failed", 0 if limits else 1, source="github-rate")
+    for resource, (left, cap, reset) in limits.items():
+        out.add("factory_github_rate_remaining", left, resource=resource)
+        out.add("factory_github_rate_limit", cap, resource=resource)
+        out.add("factory_github_rate_reset_timestamp_seconds", reset, resource=resource)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
     read_slots = transitions(state.cursor, epoch(a.await_since))
