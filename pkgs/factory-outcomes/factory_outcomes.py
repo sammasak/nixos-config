@@ -256,6 +256,8 @@ METRICS = {
     "launched and closed items and its start (UTC).",
     "factory_github_rate_remaining": "Requests left in the current window of a GitHub API rate limit (core: REST, "
     "graphql) of the owner's login, as gh api rate_limit reads it on the deployer.",
+    "factory_github_rate_read_up": "1 when gh api rate_limit answered with both limits whole, else 0; apart from "
+    "factory_outcomes_source_failed, which holds the picker's WIP count unknown.",
     "factory_github_rate_limit": "Requests a window of that GitHub API rate limit allows.",
     "factory_github_rate_reset_timestamp_seconds": "Unix time that window resets.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
@@ -1369,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: github rate: {e}", file=sys.stderr)
         limits = {}
-    out.add("factory_outcomes_source_failed", 0 if limits else 1, source="github-rate")
+    out.add("factory_github_rate_read_up", 1 if limits else 0)
     for resource, (left, cap, reset) in limits.items():
         out.add("factory_github_rate_remaining", left, resource=resource)
         out.add("factory_github_rate_limit", cap, resource=resource)

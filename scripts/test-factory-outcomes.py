@@ -200,7 +200,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
-RATE_METRICS = {"factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds"}
+RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -1365,21 +1365,22 @@ def check_run(exe, tmp, src, shas):
 
 def check_rate(exe, tmp):
     """The owner's core and graphql rate limits from gh api rate_limit, search left out, over check_run's clone and
-    records: remaining, limit and reset per resource with github-rate not failed; a gh that fails, a reply missing a
-    resource's field, and a remaining above its limit or a limit of 0 each mark github-rate failed and write no rate
-    series, never a 0 left."""
-    rated = lambda rows: {k: v for k, v in rows.items() if k.startswith("factory_github_rate_")}
-    failed = "factory_outcomes_source_failed"
+    records: remaining, limit and reset per resource with the read up; a gh that fails, a reply missing a resource's
+    field, a remaining above its limit or below 0, and a limit of 0 each write the read down and no rate series, never
+    a 0 left, and none of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
+    rated = lambda rows: {k: v for k, v in rows.items() if k.startswith("factory_github_rate_")
+                          and k != "factory_github_rate_read_up"}
     good = json.loads((FIXTURES / "rate_limit.json").read_text())
     cases = [("good", good), ("absent", None)]
-    for name, edit in (("no-field", ("graphql", "remaining", None)), ("over", ("core", "remaining", 5001)),
-                       ("zero", ("graphql", "limit", 0))):
+    for name, edits in (("no-field", [("graphql", "remaining", None)]), ("over", [("core", "remaining", 5001)]),
+                        ("negative", [("core", "remaining", -1)]),
+                        ("zero", [("graphql", "limit", 0), ("graphql", "remaining", 0)])):
         bad = json.loads(json.dumps(good))
-        resource, field, value = edit
-        if value is None:
-            del bad["resources"][resource][field]
-        else:
-            bad["resources"][resource][field] = value
+        for resource, field, value in edits:
+            if value is None:
+                del bad["resources"][resource][field]
+            else:
+                bad["resources"][resource][field] = value
         cases.append((name, bad))
     got = {}
     for name, reply in cases:
@@ -1390,17 +1391,18 @@ def check_rate(exe, tmp):
             (fx / "rate_limit.json").write_text(json.dumps(reply))
         r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "herman", more={"FIXTURE_DIR": str(fx)})
         rows = series(out.read_text() if out.exists() else "")
-        got[name] = (r.returncode, rows.get(key(failed, source="github-rate")), rated(rows))
+        sources = {k for k in rows if k.startswith("factory_outcomes_source_failed") and "rate" in k}
+        got[name] = (r.returncode, rows.get("factory_github_rate_read_up"), rated(rows), sources)
     want = {key(m, resource=res): v for res, (left, cap, reset) in
             (("core", (3800, 5000, 1797868800)), ("graphql", (250, 5000, 1797867000)))
             for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
                          ("factory_github_rate_reset_timestamp_seconds", reset))}
-    check(got["good"] == (0, 0, want),
+    check(got["good"] == (0, 1, want, set()),
           f"a good rate_limit reply writes core's and graphql's remaining, limit and reset, not search's, with"
-          f" github-rate not failed (rc, failed, series: {got['good']})")
-    check(all(got[n] == (0, 1, {}) for n in ("absent", "no-field", "over", "zero")),
-          f"a failing gh, a missing field, a remaining over its limit and a limit of 0 each mark github-rate failed and"
-          f" write no rate series ({ {n: g for n, g in got.items() if n != 'good'} })")
+          f" the read up (rc, read up, series, rate sources: {got['good']})")
+    check(all(got[n] == (0, 0, {}, set()) for n in ("absent", "no-field", "over", "negative", "zero")),
+          f"a failing gh, a missing field, a remaining over its limit or below 0 and a limit of 0 each write the read down"
+          f" and no rate series or failed source ({ {n: g for n, g in got.items() if n != 'good'} })")
 
 
 def check_strangers(exe, tmp, src, shas):
@@ -1785,7 +1787,6 @@ def check_deadline(exe, tmp):
         | {key(failed, source=f"{s}-issues") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source=f"{s}-branches") for s in ("nixos-config", "skills", "herman")} \
         | {key(failed, source="flake-lock")} | {key(failed, source="deploy-journal")} | {key(failed, source="picker-journal")} \
-        | {key(failed, source="github-rate")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("skills-issues", "skills-issue-timeline")} \
         | {"factory_outcomes_last_run_timestamp_seconds"}
     check([rc for rc, _ in rcs] == [0, 0] and texts[0] is not None and texts[0] == texts[1] and not written
