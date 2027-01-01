@@ -28,7 +28,7 @@ scripts/test-*) that nothing selects is printed unreferenced and passes (#2562);
 or mapping to a check that cannot run, is printed unmapped. Last the glue
 ratchet and the plain-Python push lints of devenv.nix `lints` (#2635: lint-marker-grammar against origin/main,
 deploy-rs-pins), each bounded at 300 s, a failure or timeout failing the verdict, printed `verdict: FAIL (<lints>)`
-and named in the status's failed=, a lint script the tree lacks printed `not in the tree, not run`. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
+and named in the status's failed=, a lint script the tree lacks printed `not in the tree, not run`, or failed when main has it. A nixos-config tree whose every changed file matches PROSE (rule 2's prose-only PR: README, CHANGELOG,
 docs Markdown but the generated docs/factory-states.md, no rule, skill or agent file) passes at once, no check run
 (#2073). It prints main, then per PR its head, synthetic merge and tree, then each check with its rc, and for
 nixos-config a last line `verdict: PASS`, `FAIL` or `UNKNOWN` (rc 0, a test file it could not run). herman builds
@@ -593,7 +593,9 @@ def push_lints(clone: Path) -> list[str]:
     red = []
     for name, argv in PUSH_LINTS:
         if not (clone / argv[0]).is_file():
-            print(f"{name}: not in the tree, not run")
+            gone = git(clone, "cat-file", "-e", f"origin/main:{argv[0]}").returncode == 0
+            print(f"{name}: not in the tree" + (f", but on main: {name} rc=missing" if gone else ", not run"))
+            red += [name] * gone
             continue
         try:
             p = subprocess.run(["python3", *argv], cwd=clone, capture_output=True, text=True, timeout=LINT_SEC)
