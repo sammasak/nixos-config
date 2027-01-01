@@ -15,7 +15,7 @@ let
     (msi-ms7758.extendModules {
       modules = serverModules ++ [ ../modules/homelab/monitoring/grafana.nix ];
     }).config;
-  failing = builtins.filter (a: !a.assertion) seeded.assertions;
+  failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions seeded;
   blackboxAlone =
     (msi-ms7758.extendModules {
       modules = [
@@ -377,8 +377,7 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         monitoring-config-msi-ms7758 = pkgs.writeText "monitoring-config-msi-ms7758" (
-          assert lib.assertMsg (failing == [ ])
-            "monitoring-check: the seeded msi fails ${toString (map (a: a.message) failing)}";
+          assert lib.assertMsg (failing == [ ]) "monitoring-check: the seeded msi fails ${toString failing}";
           assert lib.assertMsg (
             !unenabled.services.prometheus.enable
             && !unenabled.services.prometheus.alertmanager.enable
