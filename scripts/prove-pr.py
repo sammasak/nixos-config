@@ -173,7 +173,6 @@ PART_SEC = 1800
 DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.mapAttrs (_: builtins.attrNames)'"
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
-GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
@@ -198,8 +197,14 @@ def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(clone), *IDENT, *args], capture_output=True, text=True)
 
 
+def fetched(clone: Path, prs: list[int]) -> subprocess.CompletedProcess[str]:
+    new = [n for n in prs if git(clone, "rev-parse", "-q", "--verify", f"refs/prove/{n}").returncode]
+    return git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in new)) if new else \
+        subprocess.CompletedProcess([], 0, "", "")
+
+
 def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
-    fetch = git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in prs))
+    fetch = fetched(clone, prs)
     if fetch.returncode:
         print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
         return 9
@@ -702,7 +707,7 @@ def graded(slug: str, sha: str) -> list[str]:
         assert isinstance(view, dict)
         files = [f["path"] for f in view["files"]]
         mine = [c for c in view["comments"] if (c.get("author") or {}).get("login") == AUTHOR]
-        grades = [(m, c["body"]) for c in mine for m in GRADE.finditer(c["body"]) if head.startswith(m.group(2))]
+        grades = [(m, c["body"]) for c in mine for m in GRADED.finditer(c["body"]) if head.startswith(m.group(2))]
         passing = bool(grades) and int(grades[-1][0].group(1)) >= 9
         if passing and pick.EVIDENCE.search(grades[-1][1]):
             rows.append(f"  - #{n} {grades[-1][0].group(0)}")
@@ -794,10 +799,14 @@ def refused(clone: Path, a: argparse.Namespace) -> list[int]:
             head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
             print(f"REFUSED: #{n} {why}: no check run")
             if shutil.which("gh"):
-                p = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
-                                    "state=failure", "-f", "context=prove/pr-plus-main", "-f",
-                                    f"description={f'REFUSED {why}'[:STATUS_MAX]}"], capture_output=True, text=True)
-                print(f"status prove/pr-plus-main failure on {head[:12]} rc={p.returncode}")
+                try:
+                    rc = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
+                                         "state=failure", "-f", "context=prove/pr-plus-main", "-f",
+                                         f"description={f'REFUSED {why}'[:STATUS_MAX]}"], capture_output=True,
+                                        text=True, timeout=GH_SEC).returncode
+                except subprocess.TimeoutExpired:
+                    rc = 124
+                print(f"status prove/pr-plus-main failure on {head[:12]} rc={rc}")
     return out
 
 
@@ -1001,7 +1010,7 @@ def flake_prs(clone: Path, prs: list[int]) -> list[int]:
 
 def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
     global DEADLINE
-    git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
+    fetched(clone, a.prs)
     picked = flake_prs(clone, a.prs)
     if not picked:
         print("batch: push-eval skipped, no PR changes flake.nix or flake.lock")
@@ -1159,7 +1168,7 @@ def main() -> int:
             return 9
         carried, hosts, counts, no = "", None, (0, 0, tuple[str, ...]()), list[int]()
         if not a.pin:
-            fetch = git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
+            fetch = fetched(clone, a.prs)
             if fetch.returncode:
                 print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
                 return 9

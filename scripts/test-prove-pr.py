@@ -745,7 +745,7 @@ with tempfile.TemporaryDirectory() as t:
     gate_ran = tmp / "gate-ran"
     gate, gheads = remote(tmp, "gate", {"scripts/lint_ratchet.py": "print('glue')\n", "f": "x\n"},
                           {**{n: {"g": f"{n}\n"} for n in range(121, 128)}, 128: {"docs/x.md": "prose\n"},
-                           129: {"g": "129\n"}, 130: {"g": "130\n"}})
+                           129: {"g": "129\n"}, 130: {"g": "130\n"}, 131: {"g": "131\n"}})
     older = git(tmp / "gate-src", "rev-parse", "main")
     review = "Slot: s-rev\nJob: review\nTask: nixos-config-{n}"
 
@@ -779,6 +779,8 @@ with tempfile.TemporaryDirectory() as t:
              "Grade: 9/10 (head {h}) is signed by s-rev, not by the slot of the review claim it sits in"),
             (127, [review, signed, "Grade: 8/10 (head {h})\nEvidence: `x` -> rc=1"], "",
              "the newest grade on head {h12} is 8/10"),
+            (131, ["Slot: s-rev\nJob: triage", signed], "",
+             "Grade: 9/10 (head {h}) is signed by s-rev, not by the slot of the review claim it sits in"),
             (130, [review, signed], "Fixes #901", "the comments of its linked issue #901 unread")):
         if n == 130:
             Path(f"{grades}-901").unlink(missing_ok=True)
@@ -816,7 +818,7 @@ with tempfile.TemporaryDirectory() as t:
            gate_ran.read_text() if gate_ran.exists() else None,
            re.findall(r"statuses/(\w+) -f state=(\w+)", gh_runs.read_text()) if gh_runs.exists() else None),
           (1, True, True, "run\n", [(gheads[123], "failure"), (gheads[121], "success")]))
-    for n in (*range(121, 131), 900):
+    for n in (*range(121, 132), 900):
         Path(f"{grades}-{n}").unlink(missing_ok=True)
 
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
@@ -1791,6 +1793,10 @@ with tempfile.TemporaryDirectory() as t:
         {"author": {"login": "sammasak"}, "body": f"Grade: 10/10 (head {heads[7][:12]})\nEvidence: ran it"}]}})
     check("pin: a range grade of 10 with no Evidence: line naming a result exits 1",
           (p.returncode, f"#7 Grade: 10/10 (head {heads[7][:12]}): no Evidence: line, REFUSED" in p.stdout), (1, True))
+    p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
+        {"author": {"login": "sammasak"}, "body": f"> Grade: 10/10 (head {heads[7][:12]})\nEvidence: `t` -> ok"}]}})
+    check("pin: a quoted range grade is no grade",
+          (p.returncode, f"#7 no grade found on head {heads[7][:12]}: REFUSED" in p.stdout), (1, True))
     p = pin_with({"pr view 7 -R sammasak/herman --json comments,files": {**view7, "comments": [
         {"author": {"login": "mallory"}, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
         {"author": None, "body": f"Grade: 10/10 (head {heads[7][:12]})"},
