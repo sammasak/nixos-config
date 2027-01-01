@@ -3,56 +3,118 @@
   seed ? { },
 }:
 let
-  inherit (acerPkgs) lib;
+  port = 8095;
+  idp = "auth.sammasak.dev";
+  people = {
+    owner = {
+      sub = "0b1c5a8e-6f0d-4d47-9a51-1f7a2c3d4e5f";
+      email = "owner@sammasak.dev";
+      name = "Owner";
+      preferred_username = "owner";
+      groups = [ "assistant-owners" ];
+    };
+    stranger = {
+      sub = "c4f8a2b6-3d5e-4f70-9182-a3b4c5d6e7f8";
+      email = "stranger@example.test";
+      name = "Stranger";
+      preferred_username = "stranger";
+      groups = [ ];
+    };
+  };
+  tls =
+    acerPkgs.runCommand "assistant-maps-vm-idp-tls" { nativeBuildInputs = [ acerPkgs.openssl ]; }
+      ''
+        mkdir $out
+        openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -subj /CN=${idp} \
+          -addext subjectAltName=DNS:${idp} -keyout $out/key.pem -out $out/cert.pem
+      '';
+  issuer = acerPkgs.writers.writePython3 "assistant-vm-idp" {
+    libraries = [ acerPkgs.python3Packages.joserfc ];
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-vm-idp.py);
+  signin = acerPkgs.writers.writePython3Bin "assistant-vm-signin" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-vm-signin.py);
+  stub = acerPkgs.writers.writePython3 "assistant-maps-vm-model" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ./assistant-maps-vm-model.py);
   provider = acerPkgs.writers.writePython3 "assistant-maps-vm-provider" {
     flakeIgnore = [ "E501" ];
   } (builtins.readFile ./assistant-maps-vm-provider.py);
 in
 acerPkgs.testers.runNixOSTest {
   name = "assistant-maps-vm";
-  globalTimeout = 900;
+  globalTimeout = 1800;
 
-  nodes.machine = {
-    imports = [
-      ../modules/core/fleet.nix
-      ../modules/homelab/assistant.nix
-      ../modules/homelab/assistant-maps.nix
-      ../modules/core/memory-budget.nix
-      seed
-    ];
-    config = {
-      virtualisation = {
-        memorySize = 2048;
-        cores = 2;
-      };
-      homelab.assistant = {
-        enable = true;
-        secretsFile = "/run/assistant-vm.env";
-      };
-      services.prometheus.exporters.node = {
-        enable = true;
-        extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
-      };
-      users.users.probe.isNormalUser = true;
-      systemd = {
-        tmpfiles.rules = [
-          "d /run/node-exporter-textfile 0755 root root -"
-          "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-maps-vm\\n"
-        ];
-        services = {
-          assistant.wantedBy = lib.mkForce [ ];
-          assistant-maps-vm-provider = {
-            wantedBy = [ "multi-user.target" ];
-            serviceConfig = {
-              ExecStart = "${provider} 9000 /run/assistant-maps-vm-provider/requests.jsonl";
-              RuntimeDirectory = "assistant-maps-vm-provider";
+  nodes.machine =
+    { config, ... }:
+    {
+      imports = [
+        ../modules/core/fleet.nix
+        ../modules/homelab/assistant.nix
+        ../modules/homelab/assistant-maps.nix
+        ../modules/core/memory-budget.nix
+        seed
+      ];
+      config = {
+        virtualisation = {
+          memorySize = 3072;
+          cores = 2;
+          diskSize = 4096;
+        };
+        homelab.assistant = {
+          enable = true;
+          inherit port;
+          secretsFile = "/run/assistant-vm.env";
+        };
+        services.prometheus.exporters.node = {
+          enable = true;
+          extraFlags = [ "--collector.textfile.directory=/run/node-exporter-textfile" ];
+        };
+        users.users.probe.isNormalUser = true;
+        systemd = {
+          tmpfiles.rules = [
+            "d /run/node-exporter-textfile 0755 root root -"
+            "f /run/assistant-vm.env 0400 root root - WEBUI_SECRET_KEY=assistant-maps-vm\\nOAUTH_CLIENT_SECRET=assistant-vm-client-secret\\n"
+          ];
+          services = {
+            assistant = {
+              after = [
+                "assistant-vm-idp.service"
+                "assistant-maps-vm-model.service"
+              ];
+              requires = [ "assistant-vm-idp.service" ];
+              environment.SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+            };
+            assistant-vm-idp = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig.ExecStart = "${issuer} https://${idp}/application/o/open-webui/ 443 ${tls}/cert.pem ${tls}/key.pem ${acerPkgs.writeText "people.json" (builtins.toJSON people)}";
+            };
+            assistant-maps-vm-model = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                ExecStart = "${stub} ${toString config.sam.fleet.listeners.gateway-api.port} /run/assistant-maps-vm-model/requests.jsonl";
+                DynamicUser = true;
+                RuntimeDirectory = "assistant-maps-vm-model";
+              };
+            };
+            assistant-maps-vm-provider = {
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                ExecStart = "${provider} 9000 /run/assistant-maps-vm-provider/requests.jsonl";
+                RuntimeDirectory = "assistant-maps-vm-provider";
+              };
             };
           };
         };
+        environment.systemPackages = [
+          acerPkgs.curl
+          signin
+        ];
+        networking.hosts."127.0.0.1" = [ idp ];
+        security.pki.certificateFiles = [ "${tls}/cert.pem" ];
       };
-      environment.systemPackages = [ acerPkgs.curl ];
     };
-  };
 
   testScript =
     { nodes, ... }:
@@ -69,6 +131,7 @@ acerPkgs.testers.runNixOSTest {
       from itertools import pairwise
 
       MCP = "${server.url}"
+      PORT_WEBUI = ${toString port}
       PORT = int(MCP.split(":")[2].split("/")[0])
       FUNCTIONS = ${builtins.toJSON server.functions}
       EXEC = ${builtins.toJSON unit.ExecStart}
@@ -77,6 +140,10 @@ acerPkgs.testers.runNixOSTest {
       assert BASE != EXEC and DATA.startswith("/nix/store/"), f"assistant-maps-vm: the unit has no --local-data: {EXEC}"
       OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
       LOG = "/run/assistant-maps-vm-provider/requests.jsonl"
+      WEBUI = "http://127.0.0.1:${toString port}"
+      ORIGIN = "https://chat.sammasak.dev"
+      MODEL_LOG = "/run/assistant-maps-vm-model/requests.jsonl"
+      UPPLAND = {"trip": "Uppland", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}, {"place": "Gävle"}]}
 
 
       def rpc(method, params, timeout=60):
@@ -101,6 +168,35 @@ acerPkgs.testers.runNixOSTest {
 
       def requests():
           return [json.loads(line) for line in machine.succeed(f"cat {LOG} 2>/dev/null || true").splitlines()]
+
+
+      def api(method, path, token, body=None):
+          data = f"-H 'Content-Type: application/json' -d {shlex.quote(json.dumps(body))} " if body is not None else ""
+          out = machine.succeed(
+              f"curl -s -m 300 -w '\\n%{{http_code}}' -X {method} -H 'Origin: {ORIGIN}' -H 'Cookie: token={token}' {data}{WEBUI}{path}"
+          )
+          body, _, status = out.rpartition("\n")
+          return int(status), body
+
+
+      def model_posts():
+          lines = machine.succeed(f"cat {MODEL_LOG} 2>/dev/null || true").splitlines()
+          return [r for r in map(json.loads, lines) if r["method"] == "POST"]
+
+
+      def ask(token, name, args):
+          before = len(model_posts())
+          status, body = api("POST", "/api/chat/completions", token, {
+              "model": "stub", "stream": False, "tool_ids": ["server:mcp:maps"],
+              "params": {"function_calling": "legacy"},
+              "messages": [{"role": "user", "content": json.dumps({"tool_calls": [{"name": f"maps_{name}", "parameters": args}]}, ensure_ascii=False)}],
+          })
+          posts = model_posts()[before:]
+          print(f"assistant-maps-vm: chat {name}: {status} {body[:200]}; the model saw {len(posts)} requests")
+          assert status == 200 and len(posts) >= 2, f"assistant-maps-vm: the chat calling {name} did not ask for tools, then answer: {status} {body[:300]} {posts}"
+          offered = posts[0]["body"]["messages"][0]["content"]
+          assert f'"maps_{name}"' in offered, f"assistant-maps-vm: the chat did not offer maps_{name}: {offered[:600]}"
+          return json.dumps(posts[-1]["body"], ensure_ascii=False)
 
 
       def peak(path):
@@ -152,11 +248,48 @@ acerPkgs.testers.runNixOSTest {
           assert status != 0 and "plan_trip" not in out, f"assistant-maps-vm: a non-assistant user reached the maps port: {status} {out}"
           print(f"assistant-maps-vm: the probe user's call: rc {status} {out.strip()[:120]}")
 
+      with subtest("as admin through the assistant: plan_trip saves Stockholm, Uppsala, Gävle and get_itinerary returns it"):
+          machine.wait_until_succeeds(f"curl -fsS {WEBUI}/health", timeout=900)
+          owner = json.loads(machine.succeed(f"assistant-vm-signin owner {PORT_WEBUI}"))["token"]
+          status, body = api("GET", "/api/v1/tools/", owner)
+          assert status == 200 and "server:mcp:maps" in [t["id"] for t in json.loads(body)], f"assistant-maps-vm: the admin has no maps tool: {status} {body[:300]}"
+          final = ask(owner, "plan_trip", UPPLAND)
+          assert all(f"{c}, SE" in final for c in ("Stockholm", "Uppsala", "Gävle")) and "straight line, no road route" in final, (
+              f"assistant-maps-vm: the plan_trip result did not reach the model: {final[:800]}")
+          saved = text(call("get_itinerary", {"trip": "Uppland"}))
+          assert all(f"{c}, SE" in saved for c in ("Stockholm", "Uppsala", "Gävle")), f"assistant-maps-vm: the assistant's plan_trip saved no Uppland trip: {saved}"
+          final = ask(owner, "get_itinerary", {"trip": "Uppland"})
+          assert all(f"{c}, SE" in final for c in ("Stockholm", "Uppsala", "Gävle")), f"assistant-maps-vm: get_itinerary through the assistant: {final[:800]}"
+          assert requests() == [], f"assistant-maps-vm: the assistant's calls sent provider requests: {requests()}"
+
+      with subtest("a role-user account gets no maps tool through the assistant"):
+          stranger = json.loads(machine.succeed(f"assistant-vm-signin stranger {PORT_WEBUI}"))["token"]
+          status, body = api("GET", "/api/v1/users/", owner)
+          uid = next(u["id"] for u in json.loads(body)["users"] if u["email"] == "stranger@example.test")
+          status, body = api("POST", f"/api/v1/users/{uid}/update", owner, {"role": "user"})
+          assert status == 200 and json.loads(body)["role"] == "user", (status, body)
+          status, body = api("GET", "/api/v1/tools/", stranger)
+          assert status != 200 or "server:mcp:maps" not in [t["id"] for t in json.loads(body)], f"assistant-maps-vm: a role-user lists the maps tool: {status} {body[:300]}"
+          status, body = api("GET", "/api/v1/tools/id/server:mcp:maps/specs", stranger)
+          assert status == 404 and "plan_trip" not in body, f"assistant-maps-vm: a role-user reached the maps server: {status} {body[:300]}"
+          machine.wait_until_succeeds(f"journalctl -u assistant.service | grep -q 'Access denied to MCP server maps for user {uid}'", timeout=60)
+          before = len(model_posts())
+          status, body = api("POST", "/api/chat/completions", stranger, {
+              "model": "stub", "stream": False, "tool_ids": ["server:mcp:maps"], "params": {"function_calling": "legacy"},
+              "messages": [{"role": "user", "content": json.dumps({"tool_calls": [{"name": "maps_get_itinerary", "parameters": {"trip": "Uppland"}}]})}],
+          })
+          posts = model_posts()[before:]
+          seen = json.dumps(posts, ensure_ascii=False)
+          offered = [str(p["body"]["messages"][0].get("content", "")) for p in posts if p["body"].get("messages")]
+          print(f"assistant-maps-vm: the role-user chat with the maps tool: {status} {body[:200]}")
+          assert "Stockholm, SE" not in seen and "Stockholm, SE" not in body and not any(o.startswith("Available Tools:") and "maps_" in o for o in offered), (
+              f"assistant-maps-vm: a role-user chat reached the maps tools: {status} {body[:300]} {seen[:600]}")
+
       with subtest("as on acer, local data: three cities get pins, two straight legs, outlines, and nothing is requested"):
           idle = int(machine.succeed(f"cat {SLICE}/memory.current").strip())
           tools = rpc("tools/list", {})["tools"]
           assert sorted(t["name"] for t in tools) == sorted(FUNCTIONS), f"assistant-maps-vm: tools {tools}"
-          trip = call("plan_trip", {"trip": "Uppland", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}, {"place": "Gävle"}]})
+          trip = call("plan_trip", UPPLAND)
           shown = trip["_meta"]["map"]
           assert [(p["n"], p["name"]) for p in shown["pins"]] == [(1, "Stockholm"), (2, "Uppsala"), (3, "Gävle")], f"assistant-maps-vm: pins {trip}"
           assert "straight line, no road route" in text(trip) and " min" not in text(trip), f"assistant-maps-vm: the legs read as a route: {text(trip)}"
