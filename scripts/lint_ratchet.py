@@ -314,13 +314,15 @@ def glue_check(files: list[str]) -> int:
                 top = path.split("/", 1)[0] if "/" in path else "."
                 totals += Counter({cat if path.endswith(".nix") else f"{top}-{cat}": n
                                    for cat, n in glue(path, read(path)).items()})
-        for cat, n in sorted(totals.items()):
+        for cat, n in [*sorted(totals.items()), ("allow-rows", len(allow)), ("allow-ceiling", sum(allow.values()))]:
             print(f"totals {cat}: {n}")
     for line in problems:
         print(line, file=sys.stderr)
     if problems:
-        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW}/<path>.allow row with "
-              "its category, count, issue or ADR and retirement", file=sys.stderr)
+        print(f"lint-ratchet glue: {len(problems)} problem(s); replace the glue, in this order: an upstream option, a "
+              "typed option, a systemd or Linux primitive, or nothing (the deglue skill). Only as an exception that "
+              f"needs an issue: a {ALLOW}/<path>.allow row with its category, count, #issue or ADR and retirement",
+              file=sys.stderr)
         return 1
     print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
     return 0
