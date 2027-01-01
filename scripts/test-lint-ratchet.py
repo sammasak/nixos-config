@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""scripts/lint_ratchet.py glue in a scratch repo: its totals, a statement
+"""scripts/lint_ratchet.py glue in a scratch repo: its totals (the row files' rows and ceilings too), a red pass's closing line
+(the replacement before the allow row), a statement
 more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
@@ -119,6 +120,10 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr,
            f"glue, a statement more on one line: {r.returncode} {r.stderr}")
+    closing = r.stderr.splitlines()[-1] if r.stderr else ""
+    expect(r.returncode == 1 and -1 < closing.find("an upstream option, a typed option, a systemd or Linux primitive, or nothing")
+           < closing.find("exception that needs an issue: a scripts/glue-ratchet/<path>.allow row"),
+           f"glue, a red pass names the replacement in the deglue order before the allow row: {closing}")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\n")
     (repo / "scripts" / "a.sh").write_text("echo a && echo b\n")
@@ -195,6 +200,28 @@ with tempfile.TemporaryDirectory() as tmp:
     rows("scripts/test-b.py", "python-test\t1\t#1153\twhen test-b.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, an exception for a moved test: {r.returncode} {r.stderr}")
+    reset()
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\nz = 3\n")
+    rows("scripts/test-d.py", "python-test\t2\t#1953\twhen test-d.py goes\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "python-test ceiling 2 below 3 now: raise it to 3" in r.stderr,
+           f"glue, a row below the file's count now, #1885's 506 at 508: {r.returncode} {r.stderr}")
+    r = glue(staged=True)
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\n")
+    r = glue(staged=True)
+    expect(r.returncode == 1 and "ceiling 2 below 3 now" in r.stderr,
+           f"glue, the hook on a row below the staged count, not the working tree's: {r.returncode} {r.stderr}")
+    rows("scripts/test-d.py", "python-test\t3\t#1953\twhen test-d.py goes\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a row at the file's count now: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "test-d at its row")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a test grown past a row as main has it, not held: {r.returncode} {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\n")
     (repo / "scripts" / "test-b.sh").write_text("echo b\n")
@@ -330,7 +357,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "python 3, 2 at" in r.stderr and "at or below 2" in r.stderr
            and "not in" in r.stderr
-           and "reduce the file, or add a" in r.stderr, f"glue, over the exception: {r.stderr}")
+           and "allow row with its category" in r.stderr, f"glue, over the exception: {r.stderr}")
     allow.write_text("python\t4\t#1116\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, a ceiling above the count stands: {r.returncode} {r.stderr}")
@@ -478,6 +505,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "scripts" / "a.py").write_text("".join(big.splitlines(True)[:639]))
     r = glue()
     expect(r.returncode == 0, f"glue, 639 at 617+18+4: {r.returncode} {r.stderr}")
+    rows("scripts/a.sh", "shell\t9\t#4\tw\n")
+    r = glue()
+    expect(r.returncode == 0 and "totals allow-rows: 2\n" in r.stdout and "totals allow-ceiling: 648\n" in r.stdout,
+           f"glue totals, the row files' rows and ceilings 617+18+4 and 9: {r.returncode} {r.stdout} {r.stderr}")
     allow.write_text("python\t617\t#1\tx\npython\t620\t#2\ty\n")
     r = glue()
     expect(r.returncode == 2 and "listed twice" in r.stderr, f"glue, two base rows: {r.returncode} {r.stderr}")

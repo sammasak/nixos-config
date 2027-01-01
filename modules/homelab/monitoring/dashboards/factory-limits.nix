@@ -89,6 +89,8 @@ let
   hostMemoryShare = "1 - max by (node) (node_memory_MemAvailable_bytes{${job}}) / on (node) node:memory_total_bytes";
   wipLimit = 2;
   planUsed = "max by (window) (claude_plan_used_ratio{${job}}) and on (window) (max by (window) (claude_plan_resets_at_timestamp_seconds{${job}}) > time())";
+  fresh = "(time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200)";
+  githubRate = "1 - max by (resource) (factory_github_rate_remaining{${job}}) / on (resource) max by (resource) (factory_github_rate_limit{${job}}) and on (resource) (max by (resource) (factory_github_rate_reset_timestamp_seconds{${job}}) > time()) and on () ${fresh}";
   gpuShare = ''max by (node) (nvidia_smi_memory_used_bytes{job="nvidia-gpu"} / nvidia_smi_memory_total_bytes{job="nvidia-gpu"})'';
   candidates = [
     (named "slots" "Worker slots in use" ""
@@ -107,8 +109,9 @@ let
       "1 - min by (quota_group) (llm_gateway_quota_remaining_ratio)"
     )
     (named "claude plan" "Claude plan, $1 window" "window" planUsed)
+    (named "github rate" "GitHub API rate, $1" "resource" githubRate)
     (named "wip" "Unread deploy batches (rule 7, limit ${toString wipLimit})" ""
-      "max(factory_wip_batches_total{${job}}) / ${toString wipLimit} and on () (time() - max(factory_outcomes_last_run_timestamp_seconds{${job}}) < 1200) unless on () (max(factory_outcomes_source_failed{${job}}) == 1)"
+      "max(factory_wip_batches_total{${job}}) / ${toString wipLimit} and on () ${fresh} unless on () (max(factory_outcomes_source_failed{${job}}) == 1)"
     )
   ];
   families = toString (lib.length candidates);
@@ -344,7 +347,7 @@ in
         }
       )
       (tile "Limits measured"
-        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory, model quota, Claude plan and unread deploy batches. Fewer than ${families} means the tightest limit was picked without the missing ones."
+        "How many of the ${families} kinds of limit have data now: slots, job kinds, heavy lock, slot memory, host memory, GPU memory, model quota, Claude plan, GitHub API rate and unread deploy batches. Fewer than ${families} means the tightest limit was picked without the missing ones."
         (grid 10 0 4 4)
         "none"
         "count(count by (family) (${allLimits}))"
@@ -401,7 +404,7 @@ in
       {
         type = "bargauge";
         title = "Every measured limit, fullest first";
-        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, the Claude plan's five-hour and weekly window use at lenovo's last status-line reading until the window resets (a lower bound when the reading is old: Claude plan use shows its age), and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
+        description = "Each limit as a share of what there is: slots in use, job kinds with no free slot (100 % when none is free), the share of the last hour in which a build waited for the heavy lock, slot memory against the slice budget, host memory in use, GPU memory in use, the free model quota used today, the Claude plan's five-hour and weekly window use at lenovo's last status-line reading until the window resets (a lower bound when the reading is old: Claude plan use shows its age), the owner's GitHub API rate used in its current hour (core is REST, graphql is GraphQL; every slot's proxy and lenovo's gh spend it) until that hour resets, left out when the exporter is over 20 min old or its read failed, and the unread deploy batches (merges deployed to a host with no live reading yet) against the rule 7 limit of ${toString wipLimit}, left out when the exporter is over 20 min old or a source failed, as the picker then counts WIP as unknown. Amber from 80 %, red at 100 %.";
         datasource = prom;
         gridPos = grid 0 4 14 11;
         targets = [ (instant "A" "sort_desc(${allLimits})" "{{limit}}") ];
@@ -447,7 +450,6 @@ in
             | Missing | Who should write it |
             | --- | --- |
             | The plan's token limit for Codex, and how much of it is used | no exporter reads it: **limit not known** |
-            | GitHub API rate left | factory-outcomes |
             | Why an item is on hold | factory-outcomes |
             | Changes with no issue (unlinked) | factory-outcomes |
             | Cost of Codex and gateway tokens | the harness telemetry |

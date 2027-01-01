@@ -1323,12 +1323,25 @@ def main() -> int:
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     p.add_argument("--transitions", type=pathlib.Path, default=None,
                    help="a node-exporter textfile counting the transitions this pass made")
+    p.add_argument("--hooks", type=pathlib.Path, default=None,
+                   help="JSON list of {machine, from, to, unit}: the user unit each matching transition starts")
     a = p.parse_args()
     here = pathlib.Path(__file__).resolve().parent
     sys.path[:0] = [str(here), str(here.parent / "factory-machine")]
     import factory_machine
     now = a.now or datetime.now().astimezone()
     rc = 0
+    hooks: list[dict[str, str]] = []
+    try:
+        loaded = json.loads(a.hooks.read_text()) if a.hooks else []
+        if not isinstance(loaded, list) or not all(
+                isinstance(h, dict) and sorted(h) == ["from", "machine", "to", "unit"]
+                and all(isinstance(v, str) for v in h.values()) for h in loaded):
+            raise ValueError("not a list of {machine, from, to, unit} strings")
+        hooks = loaded
+    except (OSError, ValueError) as e:
+        log(f"--hooks {a.hooks}: {e}; no hook starts this pass")
+        rc = 1
     try:
         with open(a.slots, encoding="utf-8") as f:
             listed: list[dict[str, Any]] = json.load(f)
@@ -1429,12 +1442,12 @@ def main() -> int:
                     rc = rc if isinstance(e, (Stuck, Waits)) else 1
                     if isinstance(e, Stuck) and step.get("stuck"):
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
-                                             by="picker", prom=a.transitions)
+                                             by="picker", prom=a.transitions, hooks=hooks)
                     break
                 for edge in [step["edge"], *step.get("also", [])] if "edge" in step else []:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
-                                         by="picker", prom=a.transitions)
+                                         by="picker", prom=a.transitions, hooks=hooks)
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc

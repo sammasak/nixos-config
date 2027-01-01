@@ -5,8 +5,9 @@ import difflib
 import json
 import os
 import re
+import subprocess
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -207,12 +208,32 @@ def series(name: str, labels: dict[str, str]) -> str:
     return f"{name}{{{','.join(quoted)}}}"
 
 
+def instance(unit: str, item: str) -> str:
+    if not unit.endswith("@.service"):
+        return unit
+    escaped = "".join(c if c.isascii() and (c.isalnum() or c in ":_" or (c == "." and i)) else "-" if c == "/"
+                      else "".join(f"\\x{b:02x}" for b in c.encode()) for i, c in enumerate(item))
+    return unit.removesuffix(".service") + escaped + ".service"
+
+
 def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, item: str, slot: str = "",
-         by: str, prom: Path | None = None, table: Table = TABLE) -> str:
+         by: str, prom: Path | None = None, table: Table = TABLE, hooks: Collection[Mapping[str, str]] = ()) -> str:
     nxt, (effect,) = step(machine, state, event, holds, table)
     at = f" slot={slot}" if slot else ""
     print(f"factory-transition machine={machine} from={state} to={nxt} event={event} item={item}{at} by={by} "
           f"result={effect.kind}", file=sys.stderr)
+    for hook in hooks if effect.kind == "transition" else ():
+        if (hook.get("machine"), hook.get("from"), hook.get("to")) != (machine, state, nxt):
+            continue
+        unit = instance(hook.get("unit", ""), item)
+        try:
+            done = subprocess.run(["systemctl", "--user", "start", "--no-block", unit], capture_output=True, text=True,
+                                  timeout=10, check=False)
+            why = f"exit {done.returncode}: {done.stderr.strip()[-200:]}" if done.returncode else ""
+        except (OSError, subprocess.SubprocessError) as e:
+            why = repr(e)
+        if why:
+            print(f"factory-hook: {unit} for {item}: {why}, not started", file=sys.stderr)
     if prom is not None:
         key = series("factory_transition_total", {"by": by, "event": event, "from": state, "machine": machine,
                                                   "to": nxt}) if effect.kind == "transition" else series(

@@ -119,6 +119,8 @@ elif TOOL == "gh":
         pages(world.get("statuses", {}).get(parts[4], []), query, route)
     else:
         sys.exit(2)
+elif TOOL == "systemctl":
+    pass
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
     ended = any('"user.slice"' in line for line in open(os.environ["FP_LOG"]))
     if "show" in args:
@@ -324,7 +326,7 @@ class Run:
         return [c for c in self.calls if c[0] == "gh" and "-X" not in c and any("/comments" in a for a in c)]
 
 
-TOOLS = ("gh", "herdr", "ssh")
+TOOLS = ("gh", "herdr", "ssh", "systemctl")
 PICK = None
 
 
@@ -352,6 +354,15 @@ def in_process(argv, env):
         spec.loader.exec_module(PICK)
         PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
         PICK.socket = types.SimpleNamespace(gethostname=lambda: LOCAL)
+        here = pathlib.Path(os.path.realpath(EXE)).parent
+        found = next(f for f in (here / "factory_machine.py", here.parent / "factory-machine" / "factory_machine.py")
+                     if f.exists())
+        spec = importlib.util.spec_from_file_location("factory_machine", found)
+        machine = importlib.util.module_from_spec(spec)
+        sys.modules["factory_machine"] = machine
+        spec.loader.exec_module(machine)
+        machine.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired,
+                                                   SubprocessError=subprocess.SubprocessError)
     out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
     sys.argv = argv[1:]
     os.environ.update(env)
@@ -3108,6 +3119,47 @@ def check_transitions(tmp):
     check(r.rc == 1 and len(r.merges()) == 1 and edges(r) == [("work-item", "mergeable", "merged_not_live", "merge"),
                                                               ("delivery", "[*]", "merged", "merge")],
           f"a merge whose comment fails still prints its merge ({edges(r)}, {r.err[-300:]})")
+    hooks = tmp / "hooks.json"
+    hooks.write_text(json.dumps([{"machine": "work-item", "from": "mergeable", "to": to,
+                                  "unit": "factory-hook-merged@.service"} for to in ("merged_not_live", "completed")]))
+
+    def started(r):
+        return [c[1:] for c in r.calls if c[0] == "systemctl"]
+
+    for what, world, repo in [("a deploy-repo PR", ready(), MERGE_REPO), ("a herman PR", herman, "sammasak/herman")]:
+        unit = "factory-hook-merged@" + repo.replace("-", "\\x2d").replace("/", "-") + "\\x2321.service"
+        hooked = ("--repo", repo, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks))
+        r = run(tmp, world, slots=[REVIEWER], args=hooked)
+        check(r.rc == 0 and len(r.merges()) == 1 and started(r) == [["--user", "start", "--no-block", unit]],
+              f"an applied picker merge of {what} with the merge hooks starts {unit} once ({started(r)}, {r.err[-300:]})")
+        r = run(tmp, world, slots=[REVIEWER], args=hooked[:5] + hooked[6:])
+        check(r.rc == 0 and not started(r), f"a dry run merge of {what} starts no hook ({started(r)})")
+        r = run(tmp, world, slots=[REVIEWER], args=hooked[:6])
+        check(r.rc == 0 and len(r.merges()) == 1 and not started(r),
+              f"a merge of {what} with no --hooks starts nothing ({started(r)})")
+    r = run(tmp, {**ready(), "fail": {"systemctl": ["factory-hook-merged"]}}, slots=[REVIEWER],
+            args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks)))
+    check(r.rc == 0 and len(r.merges()) == 1 and len(started(r)) == 1
+          and len([line for line in r.err.splitlines() if line.startswith("factory-hook:")]) == 1,
+          f"a refused hook start prints one line and the tick still passes ({started(r)}, {r.err[-300:]})")
+    r = run(tmp, {**ready(), "fail": {"gh": ["pr merge"]}}, slots=[REVIEWER],
+            args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks)))
+    check(r.rc == 1 and not started(r), f"a refused merge starts no hook ({started(r)}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready")]}}, slots=[slot("dev1")],
+            args=(*APPLY, "--hooks", str(hooks)))
+    check(r.rc == 0 and len(r.claims()) == 1 and not started(r), f"an implement claim starts no merge hook ({started(r)})")
+    for what, text in [("a missing file", None), ("not JSON", "{"), ("an entry without a unit", json.dumps(
+            [{"machine": "work-item", "from": "mergeable", "to": "completed"}])), ("a number", json.dumps(
+            [{"machine": "work-item", "from": "mergeable", "to": "completed", "unit": 7}]))]:
+        bad = tmp / "bad-hooks.json"
+        bad.unlink(missing_ok=True)
+        if text is not None:
+            bad.write_text(text)
+        r = run(tmp, ready(), slots=[REVIEWER],
+                args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(bad)))
+        check(r.rc == 1 and len(r.merges()) == 1 and not started(r) and "no hook starts this pass" in r.err,
+              f"--hooks with {what} is logged, fails the tick, starts nothing and the merge goes on ({r.rc}, "
+              f"{started(r)}, {r.err[-300:]})")
     prove = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply", "--transitions", str(path))
     unproved = ready(comments=reviewed(comment(1, EVIDENCED)))
     path.unlink(missing_ok=True)
@@ -3318,6 +3370,10 @@ def check_unit(tmp, path, github_hosts):
     check("--stamp" in argv and argv[argv.index("--stamp") + 1] == "/var/lib/herdr-metrics/factory-pick.prom",
           f"the unit stamps the textfile FactoryPickStale and FactoryPickPastDeadline read ({argv})")
     argv[argv.index("--stamp") + 1] = str(tmp / "factory-pick.prom")
+    hooks = json.loads(pathlib.Path(argv[argv.index("--hooks") + 1]).read_text()) if "--hooks" in argv else None
+    check(hooks == [{"machine": "work-item", "from": "mergeable", "to": to, "unit": "factory-hook-merged@.service"}
+                    for to in ("merged_not_live", "completed")],
+          f"the unit starts factory-hook-merged@ on each picker merge, to merged_not_live or completed ({hooks})")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -3402,7 +3458,7 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         PROM = f"http://127.0.0.1:{server.server_port}"
-        for tool in ("gh", "herdr", "ssh"):
+        for tool in TOOLS:
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)

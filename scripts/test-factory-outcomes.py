@@ -75,6 +75,13 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
 FAKE_GH = r'''
 import json, os, pathlib, re, sys
 args = sys.argv[1:]
+if args == ["api", "rate_limit"]:
+    f = pathlib.Path(os.environ["FIXTURE_DIR"], "rate_limit.json")
+    if not f.exists():
+        print("gh: HTTP 502: Bad Gateway (https://api.github.com/rate_limit)", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.write(f.read_text())
+    sys.exit(0)
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
@@ -193,6 +200,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
+RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -1355,6 +1363,48 @@ def check_run(exe, tmp, src, shas):
           f" truncated ({ {k: v for k, v in rows.items() if 'source' in k} }, {r.stderr[-300:]})")
 
 
+def check_rate(exe, tmp):
+    """The owner's core and graphql rate limits from gh api rate_limit, search left out, over check_run's clone and
+    records: remaining, limit and reset per resource with the read up; a gh that fails, a reply missing a resource's
+    field, a remaining above its limit or below 0, and a limit of 0 each write the read down and no rate series, never
+    a 0 left, and none of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
+    rated = lambda rows: {k: v for k, v in rows.items() if k.startswith("factory_github_rate_")
+                          and k != "factory_github_rate_read_up"}
+    good = json.loads((FIXTURES / "rate_limit.json").read_text())
+    cases = [("good", good), ("absent", None)]
+    for name, edits in (("no-field", [("graphql", "remaining", None)]), ("over", [("core", "remaining", 5001)]),
+                        ("negative", [("core", "remaining", -1)]),
+                        ("zero", [("graphql", "limit", 0), ("graphql", "remaining", 0)])):
+        bad = json.loads(json.dumps(good))
+        for resource, field, value in edits:
+            if value is None:
+                del bad["resources"][resource][field]
+            else:
+                bad["resources"][resource][field] = value
+        cases.append((name, bad))
+    got = {}
+    for name, reply in cases:
+        fx, state, out = tmp / f"rate-fx-{name}", tmp / f"rate-{name}", tmp / "out" / f"rate-{name}.prom"
+        fx.mkdir()
+        state.mkdir()
+        if reply is not None:
+            (fx / "rate_limit.json").write_text(json.dumps(reply))
+        r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "herman", more={"FIXTURE_DIR": str(fx)})
+        rows = series(out.read_text() if out.exists() else "")
+        sources = {k for k in rows if k.startswith("factory_outcomes_source_failed") and "rate" in k}
+        got[name] = (r.returncode, rows.get("factory_github_rate_read_up"), rated(rows), sources)
+    want = {key(m, resource=res): v for res, (left, cap, reset) in
+            (("core", (3800, 5000, 1797868800)), ("graphql", (250, 5000, 1797867000)))
+            for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
+                         ("factory_github_rate_reset_timestamp_seconds", reset))}
+    check(got["good"] == (0, 1, want, set()),
+          f"a good rate_limit reply writes core's and graphql's remaining, limit and reset, not search's, with"
+          f" the read up (rc, read up, series, rate sources: {got['good']})")
+    check(all(got[n] == (0, 0, {}, set()) for n in ("absent", "no-field", "over", "negative", "zero")),
+          f"a failing gh, a missing field, a remaining over its limit or below 0 and a limit of 0 each write the read down"
+          f" and no rate series or failed source ({ {n: g for n, g in got.items() if n != 'good'} })")
+
+
 def check_strangers(exe, tmp, src, shas):
     """One CLI run over nixos-config PRs as AUTHOR wrote them and one with a stranger's and a ghost's Grade: 10/10 and
     Live: PASS comments and review added, a stranger's implement claim on the merged PR's closing issue, and a stranger's
@@ -1729,7 +1779,7 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS - RATE_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
@@ -2485,6 +2535,7 @@ def main():
         check_containment(fo, src, shas)
         check_state_file(fo, tmp)
         check_run(exe, tmp, src, shas)
+        check_rate(exe, tmp)
         check_strangers(exe, tmp, src, shas)
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
