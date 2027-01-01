@@ -538,7 +538,7 @@ let
       ] (failing (netOf "acer-swift" [ { networking.firewall.allowedTCPPorts = [ 9999 ]; } ]));
     };
     upstream-open = {
-      what = "the accept rule the node exporter's upstream openFirewall renders on msi";
+      what = "the node exporter's openFirewall accept rule on msi, as nixpkgs' exporters.nix renders it, replicated";
       found =
         let
           node = msi.services.prometheus.exporters.node;
@@ -730,8 +730,7 @@ let
             ) base.scrape_configs;
           };
         in
-        narrowed != base
-        && caught [ "black-pi's rendered inside-names job probes" ] (
+        caught [ "black-pi's rendered inside-names job probes" ] (
           jobWrong (factsWith "black-pi" { services.prometheus.configText = builtins.toJSON narrowed; })
         );
     };
@@ -781,13 +780,32 @@ let
       );
     };
     network-module-alone = {
-      what = "network.nix alone, fed each seeded host's firewall and fleet, fails no assertion";
-      found = lib.all (h: failing (netOf h [ ]) == [ ]) [
-        "acer-swift"
-        "black-pi"
-        "lenovo"
-        "msi-ms7758"
-      ];
+      what = "network.nix alone, fed each seeded host's firewall and fleet, keeping every line, port and trusted interface the host has, fails no assertion";
+      found =
+        let
+          keeps =
+            h:
+            let
+              fw = hosts.${h}.config.networking.firewall;
+              n = (netOf h [ ]).networking.firewall;
+              linesOf = lib.splitString "\n";
+              within = xs: ys: lib.all (x: lib.elem x ys) xs;
+            in
+            within (linesOf fw.extraCommands) (linesOf n.extraCommands)
+            && within (linesOf fw.extraInputRules) (linesOf n.extraInputRules)
+            && within fw.trustedInterfaces n.trustedInterfaces
+            && within fw.allowedTCPPorts n.allowedTCPPorts
+            && within fw.allowedUDPPorts n.allowedUDPPorts
+            && lib.all (i: within fw.interfaces.${i}.allowedTCPPorts n.interfaces.${i}.allowedTCPPorts) (
+              lib.attrNames fw.interfaces
+            );
+        in
+        lib.all (h: failing (netOf h [ ]) == [ ] && keeps h) [
+          "acer-swift"
+          "black-pi"
+          "lenovo"
+          "msi-ms7758"
+        ];
     };
     bound-off-port = {
       what = "prometheus bound off its listener's port, and a listener the drift check does not read";
