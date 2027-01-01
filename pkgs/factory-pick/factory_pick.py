@@ -603,7 +603,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None, drops: dict[str, dict[str, str]] | None = None) -> list[list[Step]]:
+         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]]) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -624,8 +624,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             or (locked or {}).get((s["host"], s["slot"]))}
 
     def drop(kind: str, what: str, text: str) -> None:
-        if drops is not None:
-            drops.setdefault(kind, {}).setdefault(what, text)
+        drops.setdefault(kind, {}).setdefault(what, text)
 
     def expired(c: Claim) -> bool:
         return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
@@ -1409,7 +1408,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops), time.monotonic()
+                            configured, drops=drops), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")

@@ -3174,6 +3174,10 @@ def check_unmatched(tmp):
         r = tick(bad, slots, args=("--repo", "o/r", "--transitions", str(path)))
         check(r.rc == 0 and not path.exists() and f"unmatched {kind}: 1 this tick" in r.err,
               f"a dry run of {kind} names it on stderr and counts nothing ({r.err[-400:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-bogus"), issue(22, 1, "agent:pool-typo")]}}, [])
+    check(r.rc == 0 and kinds().get(drop("unknown_pool_label")) == 2
+          and r.err.count("unmatched unknown_pool_label: 2 this tick, first o/r#20") == 1,
+          f"two items of one kind count 2 in one tick and name the first once ({kinds()}, {r.err[-400:]})")
     r = tick(grammar)
     line = next(x for x in r.err.splitlines() if "unmatched closing_grammar:" in x)
     check(len(line.split("@5: ", 1)[1]) == 202 and "x" * 300 not in line,

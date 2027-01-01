@@ -197,7 +197,8 @@ VALUE = r'"(?:[^"\\\n]|\\.)*"'
 SERIES = re.compile(rf"(factory_transition_total\{{by={VALUE},event={VALUE},from={VALUE},machine={VALUE},to={VALUE}\}}"
                     rf"|factory_unmatched_total\{{by={VALUE},kind={VALUE},machine={VALUE}\}}) ([0-9]{{1,19}})")
 HEADERS = {"factory_transition_total": "Factory transitions by machine, from and to state, event and deciding program",
-           "factory_unmatched_total": "Factory events that fit no row of the transition table, by machine and program"}
+           "factory_unmatched_total": "Factory events that fit no transition row and input a program dropped, "
+                                      "by machine and program"}
 
 
 def series(name: str, labels: dict[str, str]) -> str:
