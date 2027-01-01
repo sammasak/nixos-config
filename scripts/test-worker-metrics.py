@@ -409,6 +409,14 @@ with tempfile.TemporaryDirectory() as tmp:
           " cannot be read (nesting) and a stopping or stopped one (dev4, pi1) have no series",
           (locked.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
           (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
+    spare = host / "spare.lock"
+    spare.touch()
+    second = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", spare, "--heavy-lock", lock, *slots])
+    got = dict(line.rpartition(" ")[::2] for line in (host / "lock.prom").read_text().splitlines()
+               if line.startswith("worker_heavy_lock_open"))
+    check("a slot holding or waiting on only the second lane has the lock open (#2226)",
+          (second.returncode, {s: got.get(f'worker_heavy_lock_open{{slot="{s}"}}') for s in slots}),
+          (0, {"dev1": "0", "thaw": "1", "nest": "1", "nesting": None, "dev4": None, "pi1": None}))
     missing = collect([*run[:2], "--out", host / "lock.prom", *run[4:], "--heavy-lock", host / "no.lock", "dev1"])
     check("a --heavy-lock file that cannot be read gives no worker_heavy_lock_open series, one stderr line, and the"
           " other series as before",
@@ -482,11 +490,14 @@ with tempfile.TemporaryDirectory() as tmp:
                       f"2: -> FLOCK  ADVISORY  WRITE 5555 {other} 0 EOF"])
     check("a held heavy lock with no waiters: held 1, and 0 waiters and 0 wait for host and each active slot with a"
           " ControlGroup; a lock line on another inode is ignored",
-          idle, (0, "", {"worker_heavy_lock_held": "1", 'worker_heavy_lock_waiters{waiter="host"}': "0",
-                         'worker_heavy_lock_waiters{waiter="dev1"}': "0", 'worker_heavy_lock_wait_seconds{waiter="host"}': "0",
-                         'worker_heavy_lock_wait_seconds{waiter="dev1"}': "0", 'worker_heavy_lock_open{slot="dev1"}': "0"}))
+          idle, (0, "", {'worker_heavy_lock_held{lane="heavy-work"}': "1",
+                         'worker_heavy_lock_waiters{lane="heavy-work",waiter="host"}': "0",
+                         'worker_heavy_lock_waiters{lane="heavy-work",waiter="dev1"}': "0",
+                         'worker_heavy_lock_wait_seconds{lane="heavy-work",waiter="host"}': "0",
+                         'worker_heavy_lock_wait_seconds{lane="heavy-work",waiter="dev1"}': "0",
+                         'worker_heavy_lock_open{slot="dev1"}': "0"}))
     free = lock_rows([f"2: FLOCK  ADVISORY  WRITE 99 {other} 0 EOF"])
-    check("a heavy lock nobody holds is held 0", free[2].get("worker_heavy_lock_held"), "0")
+    check("a heavy lock nobody holds is held 0", free[2].get('worker_heavy_lock_held{lane="heavy-work"}'), "0")
     rc, err, busy = lock_rows([f"1: FLOCK  ADVISORY  WRITE 4321 {key} 0 EOF",
                                *(f"1: {' ' * n}-> FLOCK  ADVISORY  WRITE {pid} {key} 0 EOF"
                                  for n, pid in enumerate((5555, 5556, 5557, 6000, 7000, 8000, 9000))),
@@ -494,16 +505,40 @@ with tempfile.TemporaryDirectory() as tmp:
     check("waiters are counted by the slot whose ControlGroup holds the blocked process's cgroup (itself or below it),"
           " else host: a sibling name, a host unit and a process whose cgroup is unreadable are host; the kernel's nested"
           " waiters, each indented one space more, all count",
-          (rc, err, busy.get("worker_heavy_lock_held"),
-           {w: busy.get(f'worker_heavy_lock_waiters{{waiter="{w}"}}') for w in ("host", "dev1", "pi1")}),
+          (rc, err, busy.get('worker_heavy_lock_held{lane="heavy-work"}'),
+           {w: busy.get(f'worker_heavy_lock_waiters{{lane="heavy-work",waiter="{w}"}}') for w in ("host", "dev1", "pi1")}),
           (0, "", "1", {"host": "4", "dev1": "3", "pi1": None}))
     check("a slot with a process blocked on the lock has it open, the host has no such series",
           [(k, v) for k, v in busy.items() if k.startswith("worker_heavy_lock_open")], [('worker_heavy_lock_open{slot="dev1"}', "1")])
-    ages = {w: int(busy.get(f'worker_heavy_lock_wait_seconds{{waiter="{w}"}}', "-1")) for w in ("host", "dev1")}
+    ages = {w: int(busy.get(f'worker_heavy_lock_wait_seconds{{lane="heavy-work",waiter="{w}"}}', "-1")) for w in ("host", "dev1")}
     check("the wait is the age of the oldest waiter of the group from btime and its start ticks, one with no cgroup file"
           " in host; a waiter whose stat is unreadable, or that is no flock process (a long-lived python), counts but has"
           " no age",
           {w: a - want in (0, 1, 2, 3) for (w, a), want in zip(ages.items(), (990, 600), strict=True)}, {"host": True, "dev1": True})
+    lane2 = root / "heavy-work-2.lock"
+    lane2.touch()
+    l2 = lane2.stat()
+    key2 = f"{os.major(l2.st_dev):02x}:{os.minor(l2.st_dev):02x}:{l2.st_ino}"
+    (proc / "locks").write_text("".join(f"{line}\n" for line in [
+        f"1: FLOCK  ADVISORY  WRITE 4321 {key} 0 EOF", f"1: -> FLOCK  ADVISORY  WRITE 5555 {key} 0 EOF",
+        f"2: -> FLOCK  ADVISORY  WRITE 5557 {key2} 0 EOF", f"2: -> FLOCK  ADVISORY  WRITE 6000 {key2} 0 EOF"]))
+    two = collect([*run, "--proc", proc, "--heavy-lock", lock, "--heavy-lock", lane2, "dev1", "pi1"])
+    got = {k: v for k, v in (line.rpartition(" ")[::2] for line in out.read_text().splitlines()
+                             if line.startswith("worker_heavy_lock") and "waiter=\"pi1\"" not in line)}
+    check("two --heavy-lock lanes: each has its own held, waiters and wait by its file's name (#2226), and a slot"
+          " waiting on either lane has it open",
+          (two.returncode, {k: v for k, v in got.items() if "wait_seconds" not in k}),
+          (0, {'worker_heavy_lock_held{lane="heavy-work"}': "1", 'worker_heavy_lock_held{lane="heavy-work-2"}': "0",
+               'worker_heavy_lock_waiters{lane="heavy-work",waiter="host"}': "0",
+               'worker_heavy_lock_waiters{lane="heavy-work",waiter="dev1"}': "1",
+               'worker_heavy_lock_waiters{lane="heavy-work-2",waiter="host"}': "1",
+               'worker_heavy_lock_waiters{lane="heavy-work-2",waiter="dev1"}': "1",
+               'worker_heavy_lock_open{slot="dev1"}': "1"}))
+    lane2.unlink()
+    half = collect([*run, "--proc", proc, "--heavy-lock", lock, "--heavy-lock", lane2, "dev1", "pi1"])
+    check("a second lane whose file is missing gives no heavy lock series for any lane, one stderr line",
+          (half.returncode, [line for line in out.read_text().splitlines() if line.startswith("worker_heavy_lock")],
+           half.stderr.count("heavy lock")), (0, [], 1))
     (proc / "stat").write_text("cpu  1 2 3\nprocesses 9\n")
     noboot = collect(locked)
     check("a /proc/stat without btime gives no heavy lock series and one stderr line",
@@ -557,7 +592,8 @@ with tempfile.TemporaryDirectory() as tmp:
     blocked = state / "blocked.prom"
     blocked.mkdir()
     check("a write that fails raises and leaves no temp file",
-          (attempt(lambda: wm.write(str(blocked), "x")), Path(f"{blocked}.tmp").exists()), ("raised IsADirectoryError", False))
+          (attempt(lambda: wm.write(str(blocked), "x")), sorted(p.name for p in state.iterdir() if "blocked" in p.name)),
+          ("raised IsADirectoryError", ["blocked.prom"]))
     scan = state / "scan" / "home" / "work"
     scan.mkdir(parents=True)
     in_cgroup(cg / "scan.service", sleeper(scan))

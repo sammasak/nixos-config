@@ -47,7 +47,7 @@ let
     }:
     lib.escapeShellArgs (
       [
-        (lib.getExe pkgs.python3)
+        (lib.getExe (pkgs.callPackage ../../pkgs/prom-textfile/package.nix { }))
         "-I"
         "${../../scripts/shunt-metrics.py}"
         "--out"

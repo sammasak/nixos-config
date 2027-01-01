@@ -39,7 +39,6 @@ let
     models.default_params.function_calling = "native";
   };
   pinned = {
-    USER_PERMISSIONS_FEATURES_WEB_SEARCH = "False";
     CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS = "8";
   };
   expected =

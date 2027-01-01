@@ -657,7 +657,7 @@ def main():
     check(drift == [] and any(v.get("power") for v in P["fleet"].values()),
           f"the docs' power windows are sam.fleet's (wake and off): {drift}")
     seeded = dict(docs, **{"docs/x.md": "Run it in msi's Mon-Fri 09:00-21:00 window\n"})
-    check(any("msi-ms7758's window is Mon-Fri ~11:00-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"])),
+    check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"])),
           "seeded: a doc giving msi a 09:00 wake fails")
     sops = (ROOT / "secrets/.sops.yaml").read_text()
     drift = secrets_table_drift(sops, docs["CLAUDE.md"], SOPS_RECIPIENTS)

@@ -17,8 +17,9 @@ import glob
 import os
 import re
 import sys
-import tempfile
 from collections.abc import Sequence
+
+import prom_textfile
 
 FAILED = "homelab_nixos_textfile_failed"
 
@@ -67,15 +68,7 @@ def lines(system: str, profiles: str) -> list[str]:
 
 def write(directory: str, text: str) -> None:
     os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".nixos.prom.")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-            os.fchmod(f.fileno(), 0o644)
-        os.replace(tmp, os.path.join(directory, "nixos.prom"))
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    prom_textfile.write(os.path.join(directory, "nixos.prom"), text)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

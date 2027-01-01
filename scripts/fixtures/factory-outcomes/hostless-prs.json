@@ -138,6 +138,120 @@
   }
  },
  {
+  "case": "lint-only",
+  "want": "complete",
+  "pr": {
+   "number": 25,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000025000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "scripts/lint_ratchet.py"
+     },
+     {
+      "path": "scripts/test-lint-ratchet.py"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "lint-lookalike",
+  "want": "awaiting",
+  "pr": {
+   "number": 26,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000026000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "scripts/linter.py"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "case": "lint-dir-lookalike",
+  "want": "awaiting",
+  "pr": {
+   "number": 27,
+   "state": "MERGED",
+   "body": "",
+   "createdAt": "2026-12-21T08:00:00Z",
+   "updatedAt": "2026-12-21T09:00:00Z",
+   "mergedAt": "2026-12-21T09:00:00Z",
+   "mergeCommit": {
+    "oid": "0000027000000000000000000000000000000000"
+   },
+   "closingIssuesReferences": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": []
+   },
+   "comments": {
+    "nodes": []
+   },
+   "reviews": {
+    "nodes": []
+   },
+   "files": {
+    "pageInfo": {
+     "hasNextPage": false
+    },
+    "nodes": [
+     {
+      "path": "scripts/lint-x/y.py"
+     }
+    ]
+   }
+  }
+ },
+ {
   "case": "module",
   "want": "awaiting",
   "pr": {

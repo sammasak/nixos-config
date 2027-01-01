@@ -20,6 +20,7 @@ AUTHOR = "sammasak"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
 SIZE = re.compile(r"size:[a-z]+")
+CLAIM = re.compile(r"Slot: ([a-z0-9][a-z0-9-]*)-([a-z][a-z0-9]*)\nJob: (triage|implement|review|fix)")
 LISTS = ("states", "stages", "sizes", "aliases", "rows")
 EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
 STAGED = ("**Stages.** From `stages` in pkgs/factory-machine/table.json (docs/adr/0104-staged-review.md). An "

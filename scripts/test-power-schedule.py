@@ -87,7 +87,7 @@ for host, us in units.items():
     if host in windowed and host not in on_duty:
         timer = us.get(f"{prefix(host)}-scheduled-shutdown.timer", "")
         check(mine == [f"{prefix(host)}-scheduled-shutdown.service", f"{prefix(host)}-scheduled-shutdown.timer"]
-              and f"OnCalendar={windowed[host]['off']}" in timer and "Persistent=false" in timer
+              and re.findall(r"^OnCalendar=(.*)$", timer, re.M) == [windowed[host]['off']] and "Persistent=false" in timer
               and "systemctl poweroff" in us[f"{prefix(host)}-scheduled-shutdown.service"],
               f"{host} powers itself off at {windowed[host]['off']} ({mine})")
     else:
@@ -116,7 +116,7 @@ check(next_occurrences("Mon-Fri " + P["night"]["start"]) == weekdays,
 check(next_occurrences(windowed["msi-ms7758"]["off"]) == weekdays,
       "MSI retains its weekday-only shutdown policy")
 for name, window in windowed.items():
-    wake_time = window["wake"].split()[-1] + ":00"
+    wake_time = P["night"]["end"] + ":00"
     check(next_occurrences(window["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
           f"{name} still has no automatic weekend wake")
 
@@ -170,8 +170,8 @@ check(power == [], f"lenovo, msi and asus fail no power-window assertion ({power
 
 # the night: one fact, two behaviours
 night = P["night"]
-check(all(w["off"].endswith(" " + night["start"]) and w["wake"].split()[-1] >= night["end"] for w in windowed.values()),
-      f"every power window powers off at the fleet's night start and wakes after its end ({night['start']}-{night['end']}): {windowed}")
+check(all(w["off"].endswith(" " + night["start"]) and w["wake"].endswith(" " + night["end"]) for w in windowed.values()),
+      f"every power window switches at the fleet's night ({night['start']}-{night['end']}): {windowed}")
 quiet = {n: h["quiet"] for n, h in fleet.items() if h["quiet"]}
 check(set(quiet) == {"lenovo-21CB001PMX", "acer-swift"} and all(q["driver"] == "intel_pstate" for q in quiet.values()),
       f"lenovo and acer-swift are quiet at night, by intel_pstate ({quiet})")

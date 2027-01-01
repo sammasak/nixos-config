@@ -64,7 +64,7 @@ let
     (acer.extendModules {
       modules = [ { homelab.assistant.settings.audio.tts.voice = lib.mkForce "sv_SE-nst-medium"; } ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   guarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: AUDIO_TTS_VOICE;");
 in
 {
@@ -141,6 +141,18 @@ in
           drv = speechCheck "assistant-speech-assertion-flipped" flipped;
           expectedBuilderLogEntries = [ "assistant-speech-assertion: acer's speech unit is not" ];
         };
+        assistant-speech-peak =
+          pkgs.runCommand "assistant-speech-peak"
+            {
+              command = acer.config.systemd.services.assistant-speech.serviceConfig.ExecStart;
+              cap =
+                lib.toInt (lib.removeSuffix "M" acer.config.systemd.slices.assistant-speech.sliceConfig.MemoryMax)
+                * 1048576;
+            }
+            ''
+              ${lib.getExe pkgs.python3} -I ${../tests/assistant-speech-peak.py} "$command" "$cap"
+              touch $out
+            '';
         assistant-speech-vm = test { };
         assistant-speech-vm-seed = pkgs.testers.testBuildFailure' {
           name = "assistant-speech-vm-seed";
