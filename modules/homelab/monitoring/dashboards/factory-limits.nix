@@ -159,10 +159,10 @@ let
 
   merged = "max by (repo, pr) (factory_pr_merged_timestamp_seconds{${mine}})";
   opened = "max by (repo, pr) (factory_pr_opened_timestamp_seconds{${mine}})";
-  verified = "max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}})";
   recent = expr: "(${expr} > time() - ${week})";
   toMerge = q: "quantile(${q}, ${recent merged} - on (repo, pr) ${opened})";
-  toLive = q: "quantile(${q}, ${recent verified} - on (repo, pr) ${merged})";
+  firstLive = "min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}})";
+  toLive = q: "quantile(${q}, ${firstLive} - on (repo, pr) ${recent merged})";
 
   harness = name: expr: ''label_replace(${expr}, "harness", "${name}", "", "")'';
   tokens =
@@ -863,12 +863,12 @@ in
           }
           {
             title = "Merged to live, median";
-            description = "Half of the changes read live in the last 7 days took at most this long from the merge to the live reading.";
+            description = "Half of the changes merged in the last 7 days and read live took at most this long from the merge to their first live reading.";
             expr = toLive "0.5";
           }
           {
             title = "Merged to live, 9 in 10";
-            description = "Nine in ten of the changes read live in the last 7 days took at most this long from the merge to the live reading.";
+            description = "Nine in ten of the changes merged in the last 7 days and read live took at most this long from the merge to their first live reading.";
             expr = toLive "0.9";
           }
         ]

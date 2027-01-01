@@ -175,7 +175,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
     FactoryPrReadyToMerge (merge), FactoryNotLiveOnHost and the picker's rule 7 gate (live), FactoryNoDelivery
     (deliveries), #1944 roadmap 7 (tokens), the #1815 dashboard row (all).
     Deliveries, merge to live and tokens per delivery count nixos-config PRs only (the verified-live time exists for
-    the deploy repository alone); a window with no exit or no PR records NaN or no series.
+    the deploy repository alone); a window with no exit or no PR records NaN or no series. Merge to live takes the PRs
+    merged in the 24 h and each one's first verified host (#2540: a later batch's pass stamps older merges and other
+    hosts days on), and the unattended ratio counts only picker merges.
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.
