@@ -62,13 +62,19 @@ acerPkgs.testers.runNixOSTest {
     in
     ''
       import json
+      import math
+      import re
       import shlex
       import time
+      from itertools import pairwise
 
       MCP = "${server.url}"
       PORT = int(MCP.split(":")[2].split("/")[0])
       FUNCTIONS = ${builtins.toJSON server.functions}
       EXEC = ${builtins.toJSON unit.ExecStart}
+      BASE = EXEC.rsplit(" --local-data ", 1)[0]
+      DATA = EXEC.rsplit(" ", 1)[1]
+      assert BASE != EXEC and DATA.startswith("/nix/store/"), f"assistant-maps-vm: the unit has no --local-data: {EXEC}"
       OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
       LOG = "/run/assistant-maps-vm-provider/requests.jsonl"
 
@@ -101,13 +107,23 @@ acerPkgs.testers.runNixOSTest {
           return int(machine.succeed(f"cat {path}/memory.peak").strip())
 
 
-      def providers(url):
+      def restart(args):
           machine.succeed(
               "mkdir -p /run/systemd/system/assistant-maps.service.d && "
-              f"printf '[Service]\\nExecStart=\\nExecStart=%s --geocoder %s --router %s\\n' {shlex.quote(EXEC)} {url} {url} "
+              f"printf '[Service]\\nExecStart=\\nExecStart=%s\\n' {shlex.quote(' '.join([BASE, *args]))} "
               "> /run/systemd/system/assistant-maps.service.d/vm.conf && systemctl daemon-reload && systemctl restart assistant-maps.service"
           )
           machine.wait_for_open_port(PORT)
+
+
+      def providers(url):
+          restart(["--geocoder", url, "--router", url])
+
+
+      def km(a, b):
+          p1, p2 = math.radians(a["lat"]), math.radians(b["lat"])
+          h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+          return 2 * 6371.0088 * math.asin(math.sqrt(h))
 
 
       machine.start()
@@ -136,20 +152,48 @@ acerPkgs.testers.runNixOSTest {
           assert status != 0 and "plan_trip" not in out, f"assistant-maps-vm: a non-assistant user reached the maps port: {status} {out}"
           print(f"assistant-maps-vm: the probe user's call: rc {status} {out.strip()[:120]}")
 
-      with subtest("as on acer: the tools are listed, both searches answer not configured, nothing is requested, no tiles"):
+      with subtest("as on acer, local data: three cities get pins, two straight legs, outlines, and nothing is requested"):
           idle = int(machine.succeed(f"cat {SLICE}/memory.current").strip())
           tools = rpc("tools/list", {})["tools"]
           assert sorted(t["name"] for t in tools) == sorted(FUNCTIONS), f"assistant-maps-vm: tools {tools}"
+          trip = call("plan_trip", {"trip": "Uppland", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}, {"place": "Gävle"}]})
+          shown = trip["_meta"]["map"]
+          assert [(p["n"], p["name"]) for p in shown["pins"]] == [(1, "Stockholm"), (2, "Uppsala"), (3, "Gävle")], f"assistant-maps-vm: pins {trip}"
+          assert "straight line, no road route" in text(trip) and " min" not in text(trip), f"assistant-maps-vm: the legs read as a route: {text(trip)}"
+          assert shown["legend"] == "Lines: straight line, no road route" and shown["route"], f"assistant-maps-vm: map {shown}"
+          legs = [float(d) for d in re.findall(r"\d->\d ([0-9.]+) km", text(trip))]
+          hand = [km(a, b) for a, b in pairwise(shown["pins"])]
+          assert len(legs) == 2 and all(abs(leg - h) <= h / 100 for leg, h in zip(legs, hand)), f"assistant-maps-vm: legs {legs} against {hand}"
+          saved = text(call("get_itinerary", {"trip": "Uppland"}))
+          assert all(f"{c}, SE" in saved for c in ("Stockholm", "Uppsala", "Gävle")), f"assistant-maps-vm: get_itinerary {saved}"
+          assert "Uppland" in text(call("get_itinerary", {})), "assistant-maps-vm: the local trip was not listed"
+          assert text(call("search_places", {"query": "Uppsala"})).startswith("1. Uppsala, SE"), "assistant-maps-vm: search_places Uppsala"
+          missing = call("plan_trip", {"trip": "Nowhere", "stops": [{"place": "Stockholm"}, {"place": "Synthetic Nowhere"}]})
+          assert "NOT FOUND" in text(missing) and len(missing["_meta"]["map"]["pins"]) == 1, f"assistant-maps-vm: unknown place {missing}"
+          app = rpc("resources/read", {"uri": "ui://maps/map.html"})["contents"][0]
+          assert '"FeatureCollection"' in app["text"] and "GeoNames, CC BY 4.0" in app["text"] and 'const tiles = "";' in app["text"], (
+              "assistant-maps-vm: the map app lacks its outlines or attribution, or names tiles")
+          assert len(app["text"].encode()) <= 5_000_000, "assistant-maps-vm: the map app is over 5 MB"
+          assert not app.get("_meta", {}).get("ui", {}).get("csp", {}).get("resourceDomains"), f"assistant-maps-vm: the app's CSP admits a domain: {app.get('_meta')}"
+          assert requests() == [], f"assistant-maps-vm: the local server sent requests: {requests()}"
+          local = peak(SLICE + "/assistant-maps.service")
+          print(f"assistant-maps-vm: LOCAL legs {legs} km, hand {[round(h, 2) for h in hand]} km; page {len(app['text'].encode())} bytes")
+          print(f"assistant-maps-vm: LOCAL data {machine.succeed(f'stat -c %n:%s {DATA}/places.db {DATA}/countries.geojson').strip()}")
+          print(f"assistant-maps-vm: LOCAL idle memory.current {idle} bytes; service peak after the local calls {local} bytes ({local / 1048576:.1f} MiB)")
+
+      with subtest("with no local data flag: both searches answer not configured, nothing is requested, no tiles"):
+          restart([])
           trip = call("plan_trip", {"trip": "Synthetic", "stops": [{"place": "Synthetic Square"}, {"place": "Synthetic Harbour"}]})
           assert text(trip) == OFF and trip["_meta"]["map"]["pins"] == [], f"assistant-maps-vm: plan_trip off: {trip}"
           found = call("search_places", {"query": "Synthetic Square"})
           assert text(found) == OFF, f"assistant-maps-vm: search_places off: {found}"
-          assert text(call("get_itinerary", {})) == "Saved trips: none"
+          saved = text(call("get_itinerary", {}))
+          assert sorted(saved.removeprefix("Saved trips: ").split(", ")) == ["Nowhere", "Uppland"], f"assistant-maps-vm: the trips did not survive a restart: {saved}"
           app = rpc("resources/read", {"uri": "ui://maps/map.html"})["contents"][0]
           assert 'const tiles = "";' in app["text"] and "openstreetmap.org/" not in app["text"], "assistant-maps-vm: the map app names a tile host"
           assert not app.get("_meta", {}).get("ui", {}).get("csp", {}).get("resourceDomains"), f"assistant-maps-vm: the app's CSP admits a domain: {app.get('_meta')}"
           assert requests() == [], f"assistant-maps-vm: the off server sent requests: {requests()}"
-          print(f"assistant-maps-vm: idle memory.current {idle} bytes, service peak after the off calls {peak(SLICE + '/assistant-maps.service')} bytes")
+          print(f"assistant-maps-vm: service peak after the off calls {peak(SLICE + '/assistant-maps.service')} bytes")
 
       with subtest("a provider off the loopback is denied by the kernel, not only by the code"):
           lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
@@ -189,6 +233,8 @@ acerPkgs.testers.runNixOSTest {
 
       with subtest("memory"):
           service = peak(SLICE + "/assistant-maps.service")
-          print(f"assistant-maps-vm: MEMORY idle current {idle} bytes; service peak after stubbed plan_trip {service} bytes ({service / 1048576:.1f} MiB); slice peak {peak(SLICE)} bytes")
+          print(f"assistant-maps-vm: MEMORY idle current {idle} bytes; local service peak {local} bytes; service peak after stubbed plan_trip {service} bytes ({service / 1048576:.1f} MiB); slice peak {peak(SLICE)} bytes")
+          cap = int(machine.succeed("systemctl show -P MemoryMax assistant-maps.slice").strip())
+          assert peak(SLICE) <= cap * 9 // 10, f"assistant-maps-vm: the slice peak {peak(SLICE)} is over 90% of its cap {cap}"
     '';
 }

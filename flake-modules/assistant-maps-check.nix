@@ -20,8 +20,11 @@ let
       "--geocoder"
       "--router"
       "--tiles"
+      "--local-data"
     ];
   };
+  dataOf = unit: lib.last (lib.splitString " " unit.ExecStart);
+  localData = dataOf facts.unit;
   execStart = lib.escapeShellArgs [
     (lib.getExe pkg)
     "--port"
@@ -52,7 +55,8 @@ let
       }
     ]
     && f.switchable
-    && f.unit.ExecStart == execStart
+    && f.unit.ExecStart == "${execStart} --local-data ${dataOf f.unit}"
+    && lib.hasPrefix "${builtins.storeDir}/" (dataOf f.unit)
     && f.unit.DynamicUser
     && f.unit.Slice == "assistant-maps.slice"
     && f.unit.OOMScoreAdjust == 500
@@ -70,7 +74,11 @@ let
     };
     dynamicUser = unitWith { DynamicUser = false; };
     egress = unitWith { IPAddressDeny = ""; };
-    provider = unitWith { ExecStart = "${execStart} --geocoder https://nominatim.openstreetmap.org"; };
+    provider = unitWith {
+      ExecStart = "${facts.unit.ExecStart} --geocoder https://nominatim.openstreetmap.org";
+    };
+    noLocal = unitWith { ExecStart = execStart; };
+    mutableLocal = unitWith { ExecStart = "${execStart} --local-data /var/lib/assistant-maps/local"; };
     entry = facts // {
       connections = [ ];
     };
@@ -89,16 +97,18 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         assistant-maps =
           assert lib.assertMsg (ok facts)
-            "assistant-maps: acer's maps server is not the admin-only MCP connection on loopback 8099 with its three tools, every public provider off (no provider flag, and the pinned fork's server has --geocoder, --router and --tiles), egress denied to all but localhost, a DynamicUser in its own 144M expendable slice beside the assistant's 1920M";
+            "assistant-maps: acer's maps server is not the admin-only MCP connection on loopback 8099 with its three tools, local data only (--local-data, no provider flag, and the pinned fork's server has --geocoder, --router, --tiles and --local-data), egress denied to all but localhost, a DynamicUser in its own 144M expendable slice beside the assistant's 1920M";
           pkgs.runCommand "assistant-maps" { } ''
             test -s ${pkg}/share/leaflet/leaflet.js
             test -s ${pkg}/share/leaflet/leaflet.css
             ${lib.getExe pkg} --help > /dev/null
+            test -s ${localData}/places.db
+            test -s ${localData}/countries.geojson
             touch $out
           '';
         assistant-maps-seed =
           assert lib.assertMsg (lib.all (s: !ok s) (lib.attrValues seeds))
-            "assistant-maps-seed: an altered cap, DynamicUser, egress deny, provider flag, connection entry, access grant or fork pin still passes: ${
+            "assistant-maps-seed: an altered cap, DynamicUser, egress deny, provider flag, missing local data, connection entry, access grant or fork pin still passes: ${
               toString (lib.attrNames (lib.filterAttrs (_: ok) seeds))
             }";
           pkgs.writeText "assistant-maps-seed" "ok";
