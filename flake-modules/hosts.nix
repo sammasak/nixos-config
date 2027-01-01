@@ -7,7 +7,7 @@
 
     # remoteBuild: lenovo, memory-constrained, has crashed building these closures; acer's
     # build I/O mid-deploy is the lesser risk to its services.
-    acer-swift = { roles = [ "base" "laptop" "homelab-agent" "runtime-host" ]; deploy.remoteBuild = true; };
+    acer-swift = { roles = [ "base" "laptop" "homelab-agent" "runtime-host" ]; deploy = { remoteBuild = true; activationTimeout = 1200; }; };
 
     # remoteBuild for the same reason; only reachable in its Mon-Fri ~08:30-21:00 power window.
     msi-ms7758 = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy.remoteBuild = true; };

@@ -106,13 +106,13 @@ let
       remote("systemctl is-active --quiet assistant.service")
       rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
       assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
-      for i in IDS:
-          body = shlex.quote(json.dumps({"id": i}))
-          code = remote(
-              f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
-              f"-d {body} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
-          )
-          assert code == "401", (i, code)
+      probes = " --next ".join(
+          f"-s -o /dev/null -w {shlex.quote(i + ' %{http_code}' + chr(10))} -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
+          f"-d {shlex.quote(json.dumps({'id': i}))} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
+          for i in IDS
+      )
+      codes = sorted(line.split() for line in remote(f"sudo curl --parallel {probes}").splitlines())
+      assert codes == [[i, "401"] for i in sorted(IDS)], codes
     '';
 in
 {
