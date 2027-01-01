@@ -203,8 +203,10 @@ with tempfile.TemporaryDirectory() as tmp:
     expect(r.returncode == 1 and "python-test ceiling 2 below 3 now: raise it to 3" in r.stderr,
            f"glue, a row below the file's count now, #1885's 506 at 508: {r.returncode} {r.stderr}")
     r = glue(staged=True)
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\n")
+    r = glue(staged=True)
     expect(r.returncode == 1 and "ceiling 2 below 3 now" in r.stderr,
-           f"glue, the hook on a row below the staged count: {r.returncode} {r.stderr}")
+           f"glue, the hook on a row below the staged count, not the working tree's: {r.returncode} {r.stderr}")
     rows("scripts/test-d.py", "python-test\t3\t#1953\twhen test-d.py goes\n")
     git(repo, "add", ".")
     r = glue()
