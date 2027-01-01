@@ -620,6 +620,8 @@ def hooked(*args, result=None, **kw):
 
     def run(argv, **opts):
         calls.append(argv)
+        if not 0 < opts.get("timeout", 0) <= 30:
+            raise AssertionError(f"systemctl started without a bounded timeout {opts}")
         if isinstance(result, Exception):
             raise result
         return types.SimpleNamespace(returncode=result or 0, stderr="unit factory-hook-merged@x.service not found\n")
@@ -656,5 +658,8 @@ for what, result in [("a failing start", 5), ("a missing systemctl", FileNotFoun
           f"{what} prints one stderr line and never raises ({got}, {err!r})")
 got, err, calls = hooked(*merge, **on)
 check(calls == [], f"fire with no hooks starts nothing ({calls})")
+check(fm.instance("x@.service", ".a/b-c#1") == "x@\\x2ea-b\\x2dc\\x231.service"
+      and fm.instance("x@.service", "a.b") == "x@a.b.service",
+      "a leading dot is escaped and a later one kept, as systemd-escape does")
 
 finish()
