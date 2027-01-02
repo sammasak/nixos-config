@@ -52,7 +52,7 @@ let
   rating = extend { homelab.assistant.settings.ui.enable_message_rating = true; };
   twice =
     (acer.extendModules {
-      modules = [ { homelab.assistant.settings.ui.enable_community_sharing = false; } ];
+      modules = [ { homelab.assistant.settings.rag.content_extraction_engine = ""; } ];
     }).config;
   rawRating =
     service:
@@ -81,7 +81,7 @@ let
   ) [ ] (lib.attrValues config.assistantManaged);
   twiceMessage = lib.any (
     m:
-    lib.hasInfix "declares ui.enable_community_sharing, whose environment variable ENABLE_COMMUNITY_SHARING" m
+    lib.hasInfix "declares rag.content_extraction_engine, whose environment variable CONTENT_EXTRACTION_ENGINE" m
   ) (failed twice);
 in
 {
@@ -186,7 +186,7 @@ in
               && !(builtins.tryEval twice.system.build.toplevel.drvPath).success
               && !lib.any (lib.hasInfix "whose environment variable") (failed acer.config)
             )
-            "assistant-settings-twice-seed: declaring ui.enable_community_sharing, which assistant.service pins raw as ENABLE_COMMUNITY_SHARING, does not fail the twice-declared assertion naming it";
+            "assistant-settings-twice-seed: declaring rag.content_extraction_engine, which assistant.service pins raw as CONTENT_EXTRACTION_ENGINE, does not fail the twice-declared assertion naming it";
           pkgs.writeText "assistant-settings-twice-seed" "ok";
         assistant-settings-twice-function-seed =
           twiceSeed "assistant-settings-twice-function-seed" "a submodule function"

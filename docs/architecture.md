@@ -22,6 +22,12 @@
 - `deploy.nix`: deploy-rs push targets, one node per hosts table entry
 - `hosts.nix`: the hosts table (roles, `hostDir`, `deploy.hostname`, `deploy.remoteBuild`)
 
+### Hosts
+
+The hosts are the entries of `flake-modules/hosts.nix`. Roles set by the owner (7 Dec, #1215): acer = hosted model
+sessions; msi = builds and checks with no model; asus = Paddock and Pi agents (#1209, #1210). naked-pi (Pi 3 `rf-lab`
+node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on brings it back.
+
 ### Module Registry (`module-registry.nix`)
 
 Automatically generates `flake.modules` from filesystem conventions:
