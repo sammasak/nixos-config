@@ -261,10 +261,17 @@ let
       roles = fleetHosts;
       vhosts = lib.attrNames c.services.caddy.virtualHosts;
       probed = c.sam.fleet.sites;
-      dashboards = map (d: import d { inherit lib; }) [
-        ./monitoring/dashboards/factory-map.nix
-        ./monitoring/dashboards/home.nix
-      ];
+      dashboards =
+        map (d: import d { inherit lib; }) [
+          ./monitoring/dashboards/factory-map.nix
+          ./monitoring/dashboards/home.nix
+        ]
+        ++ [
+          {
+            uid = "factory-workers";
+            title = "Factory workers";
+          }
+        ];
       probes = lib.importJSON ./monitoring/dashboards/edge.json;
       live = [
         (panelOf ./monitoring/dashboards/fleet.json "Who was up, asleep or down")
