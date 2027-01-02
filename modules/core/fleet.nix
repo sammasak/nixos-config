@@ -448,7 +448,10 @@ in
               port = 5000;
               from =
                 if v.sleeps then
-                  lib.optionals (h == fleet.config.builder) [ "acer-swift" ]
+                  lib.optionals (h == fleet.config.builder) [
+                    "acer-swift"
+                    fleet.config.listeners.prometheus.host
+                  ]
                 else
                   lib.remove h (
                     lib.unique (

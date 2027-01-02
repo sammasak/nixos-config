@@ -1,0 +1,54 @@
+rule_files: [../homelab.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter",node="msi-ms7758",instance="msi-ms7758",sleeps="true"}'
+        values: '1x630'
+      - series: 'up{job="store-cache",node="msi-ms7758",instance="msi-ms7758",sleeps="true"}'
+        values: '0x60 1x539 0x30'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: StoreCacheDown
+        exp_alerts: []
+      - eval_time: 10h9m
+        alertname: StoreCacheDown
+        exp_alerts: []
+      - eval_time: 10h20m
+        alertname: StoreCacheDown
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: store-cache, node: msi-ms7758, instance: msi-ms7758, sleeps: "true"}
+            exp_annotations:
+              summary: "The store cache on msi-ms7758 does not answer"
+              description: "harmonia on msi-ms7758 (port 5000) has not answered black-pi's /metrics scrape for 10 minutes while the host is expected up, so what its store holds is not served: acer's nixpkgs-weekly-pull@ from msi, or the substituters lenovo, acer and black-pi list. On the host run systemctl status harmonia.socket harmonia.service and curl -s http://127.0.0.1:5000/nix-cache-info."
+              query: 'up{job=~"store-cache|node-exporter",node="msi-ms7758"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#storecachedown"
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="store-cache",node="acer-swift",instance="acer-swift"}'
+        values: '1x9 0x20'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="msi-ms7758",name="harmonia.socket",state="failed",sleeps="true"}'
+        values: '0x5 1x20'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: StoreCacheDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StoreCacheDown
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: store-cache, node: acer-swift, instance: acer-swift}
+            exp_annotations:
+              summary: "The store cache on acer-swift does not answer"
+              description: "harmonia on acer-swift (port 5000) has not answered black-pi's /metrics scrape for 10 minutes while the host is expected up, so what its store holds is not served: acer's nixpkgs-weekly-pull@ from msi, or the substituters lenovo, acer and black-pi list. On the host run systemctl status harmonia.socket harmonia.service and curl -s http://127.0.0.1:5000/nix-cache-info."
+              query: 'up{job=~"store-cache|node-exporter",node="acer-swift"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#storecachedown"
+      - eval_time: 21m
+        alertname: NodeSystemdUnitFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: msi-ms7758, name: harmonia.socket, state: failed, sleeps: "true"}
+            exp_annotations:
+              summary: "harmonia.socket failed on msi-ms7758"
+              description: "harmonia.socket has been in the failed state on msi-ms7758 for 15 minutes. Run systemctl status harmonia.socket and journalctl -u harmonia.socket there; systemctl reset-failed clears it once fixed."
+              query: 'node_systemd_unit_state{job="node-exporter",node="msi-ms7758",state="failed"} == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"

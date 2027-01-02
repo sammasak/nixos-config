@@ -64,6 +64,17 @@ Do not: mark the host `sleeps` to silence it.
 Fires: the host's node-exporter answers but its nvidia-gpu exporter has not for 5 minutes.
 First: on the host, `systemctl status prometheus-nvidia-gpu-exporter` and `nvidia-smi`; `journalctl -k | grep NVRM`.
 
+## StoreCacheDown
+
+Fires: `up{job="store-cache"}` is 0 for 10 minutes, the host not planned off (`homelab:node:planned_off`): black-pi's
+scrape of harmonia's `/metrics` on port 5000 fails. The scraped caches are the awake ones (lenovo, acer) and msi, the
+sleeping builder acer pulls from (`nixpkgs-weekly-pull@`); asus admits no host and is not scraped. While it fires it
+inhibits TargetDown for `job="store-cache"`. Its `harmonia.socket` or `harmonia.service` failed is NodeSystemdUnitFailed's,
+and a failed `nixpkgs-weekly-pull@` on acer, the pull from msi, is too. The Fleet dashboard's store-cache row shows it.
+First: on the host, `systemctl status harmonia.socket harmonia.service` and
+`curl -s -o /dev/null -w '%{http_code} %{time_total}' http://127.0.0.1:5000/nix-cache-info`; 200 there and a failed
+scrape is the firewall (`sam.fleet.listeners.store-cache-<host>.from`) or the LAN.
+
 ## NodeOOMKill
 
 Fires: `node_vmstat_oom_kill` increased in the last 15 minutes, for 2 minutes. Inhibited while UnitOOMKilled fires

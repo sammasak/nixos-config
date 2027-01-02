@@ -5,7 +5,7 @@
 #   the names the shipping, nav, shunt, herdr, worker *-metrics.py and usage-reset-pages.py scripts and pkgs/factory-outcomes
 #   print with --list (shipping.prom, nav.prom, shunt.prom, herdr.prom, claude-plan.prom, worker.prom, factory.prom);
 # - the monitoring stack's own /metrics, run here (scripts/monitoring-exposition.sh: Prometheus, Alertmanager, Alloy);
-# - name literals and registrations in the source each host runs: Loki, Alloy, Caddy and blackbox (`sources` below),
+# - name literals and registrations in the source each host runs: Loki, Alloy, Caddy, blackbox and harmonia (`sources` below),
 #   llm-gateway, Paddock, Authentik; AdGuard's (dns.prom); the GPU exporter's (the gpu-telemetry-exporter check's output);
 # - the records of the rule files Prometheus loads, and alloy-otlp's OTLP allow-list.
 # A new series a dashboard reads needs its source here. Each seeded dashboard below must fail
@@ -103,6 +103,13 @@ let
       strip = "";
       job = "blackbox";
       src = msi-ms7758.pkgs.prometheus-blackbox-exporter.src;
+    }
+    {
+      prefix = "harmonia_";
+      strip = "";
+      job = "store-cache";
+      src = msi-ms7758.pkgs.harmonia.src;
+      globs = [ "*.rs" ];
     }
     {
       prefix = "paddock_";

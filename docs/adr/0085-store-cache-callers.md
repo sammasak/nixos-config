@@ -43,3 +43,8 @@ The sleeping `sam.fleet.builder` (msi) admits acer, the one host that pulls from
 lenovo and asus admit none there. `nixpkgs-weekly-pull@<sha>` on acer copies the week's toplevels from it inside
 its window (`modules/homelab/nixpkgs-weekly.nix`) and trusts `msi-ms7758-store-1` to do so, so acer's own cache serves
 them after msi powers off. This adds no trust: those hosts already take unsigned build results from msi over ssh-ng.
+
+## Amendment (2027-01-02, #2709)
+
+The sleeping builder's cache also admits the Prometheus listener's host, so black-pi scrapes msi's harmonia with the
+`sleeps` label and StoreCacheDown covers it outside its planned power-off. asus admits none and stays unscraped.
