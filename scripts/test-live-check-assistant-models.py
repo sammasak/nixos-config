@@ -2,7 +2,8 @@
 """The assistant-models live check against a local fake listener (nixos-config#2597): SCALED is the check built with
 a small bound and PRODUCTION the one deploy-due runs, both with an ssh that runs the remote command here. A listener
 that appears within the bound and answers 401 passes; no listener, one that accepts and hangs, an ssh that hangs, and
-a 200, 403 or 500 answer fail within the bound; PRODUCTION's curl worst case stays within 60 s.
+a 200, 403 or 500 answer fail within the bound; PRODUCTION's curl worst case stays within 60 s, it sends every preset
+in one parallel curl, and its ssh calls times a hung call's duration stay under 300 s (nixos-config#2451).
 
 Usage: test-live-check-assistant-models.py SCALED SCALED_BOUND PRODUCTION PORT
 """
@@ -21,16 +22,20 @@ from pathlib import Path
 
 FAKE = """import json, os, shlex, subprocess, sys, time
 cmd = sys.argv[-1]
+mode = os.environ["FAKE_MODE"]
+if mode == "record":
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps(cmd) + "\\n")
 if cmd.startswith("systemctl "):
     sys.exit(0)
 if "sqlite3" in cmd:
     print(json.dumps([[i, 1, "open-webui-declarative"] for i in json.loads(shlex.split(cmd)[-1])]))
     sys.exit(0)
-mode = os.environ["FAKE_MODE"]
 if mode == "record":
-    with open(os.environ["FAKE_LOG"], "a") as f:
-        f.write(cmd + "\\n")
-    print("401", end="")
+    argv = shlex.split(cmd)
+    for i, a in enumerate(argv):
+        if a == "-d":
+            print(json.loads(argv[i + 1])["id"], "401")
     sys.exit(0)
 if mode == "hang":
     time.sleep(3600)
@@ -117,15 +122,29 @@ def main():
     check("a hanging ssh fails within the bound", rc != 0 and took <= bound + 5 + slack, f"rc={rc} {took:.1f}s")
 
     rc, _ = run(production, "record", env)
-    lines = (tmp / "log").read_text().splitlines()
-    check("production check runs its deletes", rc == 0 and len(lines) > 0, f"rc={rc} {len(lines)}")
-    for line in lines:
-        argv = shlex.split(line)
+    calls = [json.loads(line) for line in (tmp / "log").read_text().splitlines()]
+    ids = next((json.loads(shlex.split(c)[-1]) for c in calls if "sqlite3" in c), [])
+    curls = [c for c in calls if "curl" in c]
+    transfers = []
+    for c in curls:
+        transfers.append([])
+        for a in shlex.split(c):
+            if a == "--next":
+                transfers.append([])
+            else:
+                transfers[-1].append(a)
+    check("production check runs its deletes", rc == 0 and len(ids) > 0, f"rc={rc} {len(ids)}")
+    check("production check sends every preset in one curl", len(curls) == 1 and len(transfers) == len(ids),
+          f"{len(curls)} {len(transfers)} {len(ids)}")
+    rc, hung_call = run(production, "hang", env)
+    check("production ssh calls times a hung call under 300 s for any preset count",
+          rc != 0 and len(calls) * hung_call < 300, f"{len(calls)} calls x {hung_call:.1f}s")
+    for argv in transfers:
         flag = {a: argv[i + 1] for i, a in enumerate(argv[:-1]) if a.startswith("-")}
         worst = int(flag["--retry-max-time"]) + int(flag["--retry-delay"]) + int(flag["-m"])
         check("production curl worst case within 60 s",
               "--retry-connrefused" in argv and int(flag["--retry"]) * int(flag["--retry-delay"]) >= int(flag["--retry-max-time"])
-              and 0 < worst <= 60 and json.loads(flag["-d"]).get("id"), line)
+              and 0 < worst <= 60 and json.loads(flag["-d"]).get("id"), shlex.join(argv))
     sys.exit(1 if failures else 0)
 
 

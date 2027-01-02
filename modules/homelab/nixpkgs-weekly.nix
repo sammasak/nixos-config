@@ -64,12 +64,14 @@ in
           {
             TimeoutStartSec = "8h";
             ExecCondition = lib.mkIf (power != null) (
-              lib.escapeShellArgs [
-                runner
-                "window"
-                power.wake
-                power.off
-              ]
+              lib.escapeShellArgs (
+                [
+                  runner
+                  "window"
+                ]
+                ++ lib.toList power.wake
+                ++ [ power.off ]
+              )
             );
           }
           [

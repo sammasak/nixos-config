@@ -72,7 +72,9 @@ let
       description = "Read one status check of the owner's NixOS host, read-only. uptime: uptime and load; failed: failed systemd units; generation: the running system's store path; factory: the software factory's metrics (item counts by state, worker slots, WIP batches, PRs awaiting a live check, unattended merges, PRs merged in 24 h, the picker's last tick), answered by lenovo-21CB001PMX only.${
         lib.concatMapStrings (
           host:
-          " ${host} is read only inside its power window (${windowed.${host}.power.wake} to ${windowed.${host}.power.off}); outside it every check answers off and the host is not contacted."
+          " ${host} is read only inside its power window (${
+             lib.concatStringsSep ", " (lib.toList windowed.${host}.power.wake)
+           } to ${windowed.${host}.power.off}); outside it every check answers off and the host is not contacted."
         ) (lib.attrNames windowed)
       }";
       parameters = [

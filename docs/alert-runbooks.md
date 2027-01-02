@@ -313,6 +313,17 @@ named. It goes to homelab-improvements, not the owner page.
 First: `journalctl --user -u factory-pick` on lenovo; at the limit, deploy and read live the host that holds the oldest
 row.
 
+## FactoryQueueEmpty
+
+Fires: for 15 min no item in herman, nixos-config or skills is ready, running, review, fix or mergeable
+(`factory_state_items`), while factory-outcomes wrote all three repositories and its last run
+(`factory_outcomes_last_run_timestamp_seconds`) is under 15 min old, so a dead or partial exporter does not read as
+done. It keeps firing for 15 min after the condition drops, so one exporter run that misses a repository does not end
+the episode and page again. The summary names the issues on hold. It goes to homelab-owner, muted at night, and repeats
+only after 120h, Alertmanager's notification-log retention. A newly filed issue counts once triage labels it ready: the
+exporter writes no untriaged or unlinked series, and an open PR counts only through its linked issue's state.
+First: file new work, or take an issue off hold; if work exists, read `journalctl -u factory-outcomes` on lenovo.
+
 ## FactoryStateUnassigned
 
 Fires: for 10 min, the oldest item in ready (over 15 min) or fix (over 60 min) of a picker repository has no
@@ -336,8 +347,9 @@ First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` 
 
 Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
 one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
-origin/main to the host that is behind. msi's deploy timer runs 09 to 16:10 only (on weekdays; every day while msi is on duty), so a merge after
-that skews acer and msi until a hand deploy; msi still works as a slot overnight on the older sha, which is the hazard.
+origin/main to the host that is behind. msi's deploy timer runs 09 to 16:10 on weekdays and 12 to 16:10 at weekends
+(09 to 16:10 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
+still works as a slot overnight on the older sha, which is the hazard.
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
 

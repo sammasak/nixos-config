@@ -75,13 +75,17 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
 FAKE_GH = r'''
 import json, os, pathlib, re, sys
 args = sys.argv[1:]
-if args == ["api", "rate_limit"]:
-    f = pathlib.Path(os.environ["FIXTURE_DIR"], "rate_limit.json")
-    if not f.exists():
-        print("gh: HTTP 502: Bad Gateway (https://api.github.com/rate_limit)", file=sys.stderr)
+if args[:2] == ["api", "-i"]:
+    f = pathlib.Path(os.environ["FIXTURE_DIR"], "rate.json")
+    resource = "graphql" if args[2:] == ["graphql", "-f", "query={viewer{login}}"] else "core" if args[2:] == ["users/sammasak"] else None
+    reply = json.loads(f.read_text()).get(resource) if f.exists() and resource else None
+    if reply is None:
+        print(f"gh: HTTP 502: Bad Gateway ({args})", file=sys.stderr)
         sys.exit(1)
-    sys.stdout.write(f.read_text())
-    sys.exit(0)
+    sys.stdout.write(reply["out"])
+    if reply["rc"]:
+        print("gh: API rate limit exceeded for user ID 1. (HTTP 403)", file=sys.stderr)
+    sys.exit(reply["rc"])
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
@@ -200,7 +204,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
-RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds"}
+RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds", "factory_github_rate_used"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -1364,45 +1368,56 @@ def check_run(exe, tmp, src, shas):
 
 
 def check_rate(exe, tmp):
-    """The owner's core and graphql rate limits from gh api rate_limit, search left out, over check_run's clone and
-    records: remaining, limit and reset per resource with the read up; a gh that fails, a reply missing a resource's
-    field, a remaining above its limit or below 0, and a limit of 0 each write the read down and no rate series, never
-    a 0 left, and none of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
+    """The owner's core and graphql rate limits from the X-Ratelimit headers of one real call each, gh api -i
+    users/OWNER and a viewer query, over check_run's clone and records: remaining, limit, reset and used per resource
+    with the read up, a 403 with 0 left as well; a gh that fails without headers, a reply missing a header, a remaining
+    above its limit or below 0, and a limit of 0 each write the read down and no rate series, never a 0 left, and none
+    of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
     rated = lambda rows: {k: v for k, v in rows.items() if k.startswith("factory_github_rate_")
                           and k != "factory_github_rate_read_up"}
-    good = json.loads((FIXTURES / "rate_limit.json").read_text())
-    cases = [("good", good), ("absent", None)]
-    for name, edits in (("no-field", [("graphql", "remaining", None)]), ("over", [("core", "remaining", 5001)]),
-                        ("negative", [("core", "remaining", -1)]),
-                        ("zero", [("graphql", "limit", 0), ("graphql", "remaining", 0)])):
-        bad = json.loads(json.dumps(good))
-        for resource, field, value in edits:
-            if value is None:
-                del bad["resources"][resource][field]
-            else:
-                bad["resources"][resource][field] = value
-        cases.append((name, bad))
+
+    def reply(resource, status="200 OK", rc=0, drop=(), **fields):
+        read = {"limit": 5000, "remaining": 3800, "reset": 1797868800, "used": 1200} | fields
+        head = ["Access-Control-Expose-Headers: ETag, X-RateLimit-Limit, X-RateLimit-Remaining"]
+        head += [f"X-Ratelimit-{k.title()}: {v}" for k, v in {**read, "resource": resource}.items() if k not in drop]
+        return {"rc": rc, "out": f"HTTP/2.0 {status}\n" + "".join(h + "\r\n" for h in head) + '\r\n{"login": "x"}'}
+
+    core, graphql = reply("core"), reply("graphql", remaining=250, reset=1797867000, used=4750)
+    cases = [("good", {"core": core, "graphql": graphql}),
+             ("refused", {"core": reply("core", "403 Forbidden", 1, remaining=0, used=5000), "graphql": graphql}),
+             ("absent", None), ("no-core", {"graphql": graphql}),
+             ("no-field", {"core": core, "graphql": reply("graphql", drop=("remaining",))}),
+             ("other-resource", {"core": reply("search"), "graphql": graphql}),
+             ("over", {"core": reply("core", remaining=5001), "graphql": graphql}),
+             ("negative", {"core": reply("core", remaining=-1), "graphql": graphql}),
+             ("zero", {"core": core, "graphql": reply("graphql", limit=0, remaining=0)})]
     got = {}
-    for name, reply in cases:
+    for name, replies in cases:
         fx, state, out = tmp / f"rate-fx-{name}", tmp / f"rate-{name}", tmp / "out" / f"rate-{name}.prom"
         fx.mkdir()
         state.mkdir()
-        if reply is not None:
-            (fx / "rate_limit.json").write_text(json.dumps(reply))
+        if replies is not None:
+            (fx / "rate.json").write_text(json.dumps(replies))
         r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "herman", more={"FIXTURE_DIR": str(fx)})
         rows = series(out.read_text() if out.exists() else "")
         sources = {k for k in rows if k.startswith("factory_outcomes_source_failed") and "rate" in k}
         got[name] = (r.returncode, rows.get("factory_github_rate_read_up"), rated(rows), sources)
-    want = {key(m, resource=res): v for res, (left, cap, reset) in
-            (("core", (3800, 5000, 1797868800)), ("graphql", (250, 5000, 1797867000)))
-            for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
-                         ("factory_github_rate_reset_timestamp_seconds", reset))}
-    check(got["good"] == (0, 1, want, set()),
-          f"a good rate_limit reply writes core's and graphql's remaining, limit and reset, not search's, with"
-          f" the read up (rc, read up, series, rate sources: {got['good']})")
-    check(all(got[n] == (0, 0, {}, set()) for n in ("absent", "no-field", "over", "negative", "zero")),
-          f"a failing gh, a missing field, a remaining over its limit or below 0 and a limit of 0 each write the read down"
-          f" and no rate series or failed source ({ {n: g for n, g in got.items() if n != 'good'} })")
+    want = lambda core_left, core_used: {
+        key(m, resource=res): v for res, (left, cap, reset, used) in
+        (("core", (core_left, 5000, 1797868800, core_used)), ("graphql", (250, 5000, 1797867000, 4750)))
+        for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
+                     ("factory_github_rate_reset_timestamp_seconds", reset), ("factory_github_rate_used", used))}
+    check(got["good"] == (0, 1, want(3800, 1200), set()),
+          f"good rate headers write core's and graphql's remaining, limit, reset and used with the read up"
+          f" (rc, read up, series, rate sources: {got['good']})")
+    check(got["refused"] == (0, 1, want(0, 5000), set()),
+          f"a 403 rate-limit answer writes core's remaining 0 and used 5000 from its headers with the read up, not a"
+          f" failed source ({got['refused']})")
+    bad = ("absent", "no-core", "no-field", "other-resource", "over", "negative", "zero")
+    check(all(got[n] == (0, 0, {}, set()) for n in bad),
+          f"a gh failing without headers, a missing header, another resource's headers, a remaining over its limit or"
+          f" below 0 and a limit of 0 each write the read down and no rate series or failed source"
+          f" ({ {n: got[n] for n in bad} })")
 
 
 def check_strangers(exe, tmp, src, shas):

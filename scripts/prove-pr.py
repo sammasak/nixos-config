@@ -20,7 +20,8 @@ monitoring-rules-tests and grafana checks; the devenv task that runs a scripts/t
 packages for flake-modules/live-checks.nix; check-out-constant, when defined, for any .nix file under flake-modules/
 or lib/, the files it scans (#2025); for flake-modules/pkgs-dir.nix or a pkgs/<name>/ file, a build of each
 legacyPackages pkgsDir package whose drvPath is new or differs from main's (#2067). Then, for nixos-config, the toplevel drvPath of each nixosConfigurations host on the tree and on main, one eval
-per host and side under --timeout, main's the plain attribute so the eval cache serves it again (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
+per host and side under --timeout, main's the plain attribute so the eval cache serves it again, or read from ~/.cache/prove-pr/main-toplevels.json
+when it records main's tree sha (#2681; a missing, unreadable or other tree's record is evaluated) (rule 2: the proof evaluates each host the PR touches, #2352, #2529), the hosts chosen from the changed paths and
 printed `hosts chosen: <rule>: <hosts>` (#2589): none when every path is NO_HOST, the one whose hosts.nix hostDir
 holds every path when no other .nix file names that directory and none is its ssh_known_hosts, else all; a host whose eval
 fails on the tree fails the verdict, one failing on main too is UNKNOWN, and an unreadable host list is UNKNOWN. A test file (a flake-modules check or test module, a tests/*.nix, a
@@ -84,7 +85,21 @@ without --batch posts none, its tree is no single head's, nor does a host withou
 checks set it. After a success posted for one PR whose head is a merge, it posts the rule 2 `Grade survives:
 <first> -> <head>` comment (#2396) when the newest sammasak grade on the first parent is 9 or more, the second parent
 is on origin/main, `git show --remerge-diff` of the head is empty and no such comment is there yet, else prints why
-not. Its last line is `prove-pr: rc=N main=<sha12> seconds=S`.
+not. After a success posted for one PR, not a --batch member, it prints `merge comment:` with the grade it read (or
+prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main refs/pull/N/head && [ "$(git
+merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit
+<head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S prs=N batch=0|1 hosts_evaluated=E
+hosts_reused=R built=B` (#2681).
+
+Before any check, push-eval or lint, and without --pin, it reads each PR's sammasak comments with gh and refuses a
+PR, printed `REFUSED: #N <reason>: no check run` with a failure status described `REFUSED <reason>` on its head
+(#1935), unless the newest grade on its head is 9 or more with an Evidence: line (factory_pick's EVIDENCE) and is
+unsigned or signed `-- <slot>` by the slot of the review claim it sits in (the newest Slot: claim before it, with no
+Done: between), that slot holding no implement or fix claim on the PR or on an issue its body links; or the head has
+no grade and is a merge whose first parent has such a grade, whose second parent is on origin/main and whose
+`git show --remerge-diff --format=` is empty, the three commands printed; or every file it changes against main
+matches PROSE. A graded or surviving head is refused too while the newest Slot: claim on the PR, or on an issue its body links, has no `Freed: <its slot>` after it. An unread comment list or body, or no gh on the host, refuses. A refused PR exits 1 at once; with
+--batch only it is left out, and the run exits 1 after the rest. Grades in the --pin range need an Evidence: line too.
 
 Before the proof lock and the clone it reads each PR's state with gh (#2527): a PR that is not open is printed
 `prove-pr: #N is <state>, not open: not proved, no status`, and the run exits 3 at once, no lock, clone or status;
@@ -95,7 +110,7 @@ On SIGINT (the picker's ctrl+c to a proof of a PR no longer open, #2527) it send
 each `timeout` in its own process group included, so no build keeps the heavy-work lock, deletes its clone, posts no
 status and exits 130.
 
-Exit 0 all green, 1 a check failed or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
+Exit 0 all green, 1 a check failed, a PR was refused its proof or a pin fact is false, 2 bad usage, not a pin bump or its caller holds the lock,
 3 a PR is not open (named),
 7 another proof is in flight on this host, 8 a PR conflicts (named), 9 the clone, a fetch or a gh read failed; --pin on
 a host without gh exits 2.
@@ -163,9 +178,11 @@ PART_SEC = 1800
 DECLARED = "nix eval --option builders '' --json .#liveChecks --apply 'builtins.mapAttrs (_: builtins.attrNames)'"
 LIVE_LINE = re.compile(r"^Live-check:[ \t]*([a-z0-9][a-z0-9-]*)(?:\.(?:[ \t].*)?)?[ \t\r]*$", re.MULTILINE)
 AUTHOR = "sammasak"
-GRADE = re.compile(r"Grade: (\d+)/10 \(head ([0-9a-f]{7,40})\)")
 GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
+GRADES: dict[int, str] = {}
+MAIN_TOPS = Path.home() / ".cache" / "prove-pr" / "main-toplevels.json"
+TOPS = {"evaluated": 0, "reused": 0, "built": 0}
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -188,8 +205,14 @@ def git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(clone), *IDENT, *args], capture_output=True, text=True)
 
 
+def fetched(clone: Path, prs: list[int]) -> subprocess.CompletedProcess[str]:
+    new = [n for n in prs if git(clone, "rev-parse", "-q", "--verify", f"refs/prove/{n}").returncode]
+    return git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in new)) if new else \
+        subprocess.CompletedProcess([], 0, "", "")
+
+
 def stack(clone: Path, prs: list[int], kept: list[int] | None = None) -> int:
-    fetch = git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in prs))
+    fetch = fetched(clone, prs)
     if fetch.returncode:
         print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
         return 9
@@ -303,7 +326,8 @@ def reach(clone: Path, paths: list[str], names: list[str]) -> tuple[str, list[st
 
 
 def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]]:
-    main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
+    rev, _, key = git(clone, "rev-parse", "origin/main", "origin/main^{tree}").stdout.partition("\n")
+    main, key = f"git+file://{clone.resolve()}?rev={rev.strip()}", key.strip()
 
     def ev(cmd: str) -> subprocess.CompletedProcess[str]:
         p = subprocess.run(bounded(None, f"timeout -k 30 {timeout} {cmd}"), cwd=clone, capture_output=True, text=True)
@@ -311,6 +335,7 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
         return p
 
     def each(ref: str, names: list[str]) -> dict[str, str | None]:
+        TOPS["evaluated"] += len(names)
         return {h: None if (p := ev(TOPLEVEL.format(ref=ref, host=h))).returncode else p.stdout.strip() for h in names}
 
     paths = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
@@ -328,12 +353,40 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     why, names = reach(clone, paths, names)
     print(f"hosts chosen: {why}: {' '.join(names)}")
     tree = each(".", names)
-    was = each(shlex.quote(main), names)
+    was: dict[str, str | None] = {h: d for h, d in recorded(key).items() if h in names}
+    TOPS["reused"] += len(was)
+    if was:
+        print(f"main toplevels reused for main tree {key[:12]}: {' '.join(was)}")
+    was |= each(shlex.quote(main), [h for h in names if h not in was])
+    record(key, was)
     changed = [h for h, d in tree.items() if d is not None and was.get(h) != d]
     unknown = [f"host {h}, whose toplevel fails on main too" for h, d in tree.items() if d is None and was.get(h) is None]
     ok = sum(d is not None for d in tree.values())
     print(f"hosts: {ok}/{len(tree)} toplevel drvPaths evaluated, changed: {' '.join(changed) or 'none'}")
     return ok, len(tree), unknown, changed
+
+
+def recorded(tree: str) -> dict[str, str]:
+    try:
+        r = json.loads(MAIN_TOPS.read_text())
+    except (OSError, ValueError):
+        return {}
+    hosts = r.get("hosts") if isinstance(r, dict) and r.get("tree") == tree else None
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree) or not isinstance(hosts, dict):
+        return {}
+    return {h: d for h, d in hosts.items() if isinstance(d, str) and re.fullmatch(r"/nix/store/[^/\s]+\.drv", d)}
+
+
+def record(tree: str, was: dict[str, str | None]) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+        return
+    tmp = MAIN_TOPS.with_suffix(".tmp")
+    try:
+        MAIN_TOPS.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"tree": tree, "hosts": recorded(tree) | {h: d for h, d in was.items() if d}}))
+        os.replace(tmp, MAIN_TOPS)
+    except OSError as e:
+        print(f"main toplevels not recorded: {e}")
 
 
 def invalid(paths: list[str]) -> set[str] | None:
@@ -394,6 +447,7 @@ def outputs(clone: Path, lock: str, timeout: int, labels: list[str]) -> tuple[li
     failed = [n for n in labels if n not in lost and (n not in paths or n in todo and (after is None or paths[n] in after))]
     for n in labels:
         print(f"{shown(n)}: {'UNKNOWN' if n in lost else 'FAILED' if n in failed else 'built' if n in todo else 'reused'}")
+    TOPS["built"] += len(todo) - len(set(todo) & set(failed))
     return failed, lost, len(todo) - len(set(todo) & set(failed)), len(paths) - len(todo)
 
 
@@ -692,15 +746,123 @@ def graded(slug: str, sha: str) -> list[str]:
         assert isinstance(view, dict)
         files = [f["path"] for f in view["files"]]
         mine = [c for c in view["comments"] if (c.get("author") or {}).get("login") == AUTHOR]
-        grades = [m for c in mine for m in GRADE.finditer(c["body"]) if head.startswith(m.group(2))]
-        if grades and int(grades[-1].group(1)) >= 9:
-            rows.append(f"  - #{n} {grades[-1].group(0)}")
+        grades = [(m, c["body"]) for c in mine for m in GRADED.finditer(c["body"]) if head.startswith(m.group(2))]
+        passing = bool(grades) and int(grades[-1][0].group(1)) >= 9
+        if passing and pick.EVIDENCE.search(grades[-1][1]):
+            rows.append(f"  - #{n} {grades[-1][0].group(0)}")
         elif files and all(PROSE.fullmatch(f) for f in files):
             rows.append(f"  - #{n} prose-only")
         else:
-            rows.append(f"  - #{n} " + (f"{grades[-1].group(0)}: below 9, REFUSED" if grades else
+            rows.append(f"  - #{n} " + (f"{grades[-1][0].group(0)}: no Evidence: line, REFUSED" if passing else
+                                        f"{grades[-1][0].group(0)}: below 9, REFUSED" if grades else
                                         f"no grade found on head {head[:12]}: REFUSED"))
     return rows
+
+
+def comments(clone: Path, repo: str, n: int) -> list[str] | None:
+    try:
+        p = subprocess.run(["gh", "api", "--paginate", f"repos/sammasak/{repo}/issues/{n}/comments", "--jq",
+                            f'.[] | select(.user.login == "{AUTHOR}") | .body | @json'], cwd=clone,
+                           capture_output=True, text=True, timeout=GH_SEC)
+        return None if p.returncode else [str(json.loads(ln)) for ln in p.stdout.splitlines() if ln.strip()]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def grade(bodies: list[str], sha: str) -> tuple[str, str]:
+    at = [(i, m) for i, b in enumerate(bodies) for m in GRADED.finditer(b) if sha.startswith(m.group(2))]
+    if not at:
+        return f"no grade on head {sha[:12]}", ""
+    i, m = at[-1]
+    sig = re.search(r"\n\n-- (\S+)\s*$", bodies[i])
+    claim = next((c for b in reversed(bodies[:i]) if (c := pick.CLAIM.fullmatch(b)) or b.startswith("Done:")), None)
+    return ((f"the newest grade on head {sha[:12]} is {m.group(1)}/10" if int(m.group(1)) < 9
+             else f"{m.group(0)} has no Evidence: line" if not pick.EVIDENCE.search(bodies[i])
+             else f"{m.group(0)} is signed by {sig.group(1)}, not by the slot of the review claim it sits in"
+             if sig and not (claim and claim.group(2) == "review" and claim.group(1) == sig.group(1)) else ""),
+            f"{m.group(0)} " + (f"signed by {sig.group(1)}" if sig else "unsigned"))
+
+
+def admitted(clone: Path, repo: str, n: int) -> str:
+    head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+    files = git(clone, "diff", "--no-renames", "--name-only", f"origin/main...{head}").stdout.split()
+    if files and all(PROSE.fullmatch(f) for f in files):
+        print(f"grade: #{n} prose-only, {len(files)} changed file(s) each matching PROSE")
+        return ""
+    if not shutil.which("gh"):
+        return "no gh on this host to read its grade"
+    if (bodies := comments(clone, repo, n)) is None:
+        return "its comments unread"
+    why, seen = grade(bodies, head)
+    signer = seen
+    parents = git(clone, "rev-list", "--parents", "-n", "1", head).stdout.split()[1:]
+    if why.startswith("no grade") and len(parents) == 2 and not (first := grade(bodies, parents[0]))[0]:
+        remerge = git(clone, "show", "--remerge-diff", "--format=", head)
+        up = git(clone, "merge-base", "--is-ancestor", parents[1], "origin/main").returncode
+        print(f"grade: #{n} head {head[:12]} is a merge of first parent {parents[0][:12]} ({first[1]})\n"
+              f"- `git rev-parse {head}^1` -> {parents[0]}\n"
+              f"- `git merge-base --is-ancestor {parents[1]} origin/main` -> rc={up}\n"
+              f"- `git show --remerge-diff --format= {head}` -> rc={remerge.returncode} "
+              + ("empty" if not remerge.stdout else f"{len(remerge.stdout.splitlines())} lines"))
+        why, seen = ("" if not up and not remerge.returncode and not remerge.stdout else
+                     f"{why}, and its merge of main is no survival of the first parent's grade"), \
+            f"{first[1]} on first parent {parents[0][:12]}, second parent on origin/main, remerge-diff empty"
+        signer = first[1]
+    if why:
+        return why
+    why, lists = linked(clone, repo, n, bodies)
+    if why:
+        return why
+    slot = re.search(r"signed by (\S+)$", signer)
+    if slot and any((c := pick.CLAIM.fullmatch(b)) and c.group(1) == slot.group(1) and c.group(2) in ("implement", "fix")
+                    for b in (b for x in lists for b in x)):
+        return f"graded by {slot.group(1)}, which holds an implement or fix claim on it or its issue"
+    if why := unfreed(lists):
+        return why
+    print(f"grade: #{n} {seen}")
+    GRADES[n] = seen
+    return ""
+
+
+def linked(clone: Path, repo: str, n: int, bodies: list[str]) -> tuple[str, list[list[str]]]:
+    try:
+        body = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/pulls/{n}", "--jq", ".body"], capture_output=True,
+                              text=True, timeout=GH_SEC, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "its body unread, so its linked issue's claims are unread", []
+    lists = [bodies]
+    for m in sorted({int(k) for k in pick.LINK.findall(body)}):
+        if (more := comments(clone, repo, m)) is None:
+            return f"the comments of its linked issue #{m} unread", []
+        lists.append(more)
+    return "", lists
+
+
+def unfreed(lists: list[list[str]]) -> str:
+    for bodies in lists:
+        at = [(i, c) for i, b in enumerate(bodies) if (c := pick.CLAIM.fullmatch(b))]
+        if at and not any(b.split("\n", 1)[0].rstrip() == f"Freed: {at[-1][1].group(1)}" for b in bodies[at[-1][0] + 1:]):
+            return f"the {at[-1][1].group(2)} claim of {at[-1][1].group(1)} has no Freed: after it"
+    return ""
+
+
+def refused(clone: Path, a: argparse.Namespace) -> list[int]:
+    out = []
+    for n in a.prs:
+        if why := admitted(clone, a.repo, n):
+            out.append(n)
+            head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+            print(f"REFUSED: #{n} {why}: no check run")
+            if shutil.which("gh"):
+                try:
+                    rc = subprocess.run(["gh", "api", "--silent", f"repos/sammasak/{a.repo}/statuses/{head}", "-f",
+                                         "state=failure", "-f", "context=prove/pr-plus-main", "-f",
+                                         f"description={f'REFUSED {why}'[:STATUS_MAX]}"], capture_output=True,
+                                        text=True, timeout=GH_SEC).returncode
+                except subprocess.TimeoutExpired:
+                    rc = 124
+                print(f"status prove/pr-plus-main failure on {head[:12]} rc={rc}")
+    return out
 
 
 def pin(clone: Path, n: int, cmds: list[str], lock: str) -> int:
@@ -894,6 +1056,19 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
               + (f"\n{p.stderr.strip()[-300:]}" if p.returncode else ""))
         if state == "success" and not p.returncode:
             survives(clone, f"sammasak/{a.repo}", n, head, desc)
+            if not members:
+                merge_line(clone, a, n, head, desc, tree)
+
+
+def merge_line(clone: Path, a: argparse.Namespace, n: int, head: str, desc: str, tree: str) -> None:
+    full = git(clone, "rev-parse", f"{'refs/prove/' + str(n) if a.pin else 'HEAD'}^{{tree}}").stdout.strip()
+    main = git(clone, "rev-parse", "origin/main").stdout.strip()
+    grade = "the pin-bump merge comment above" if a.pin else GRADES.get(n, "prose-only")
+    print(f"merge comment:\nMerged by prove-pr's merge line on main {main}:\n- grade: {grade}\n"
+          f"- proof: prove/pr-plus-main success on {head} ({desc})\n"
+          f"- tree: `git merge-tree --write-tree origin/main {head}` must print {full} (tree={tree})")
+    print(f"merge: git fetch -q origin main refs/pull/{n}/head && [ \"$(git merge-tree --write-tree origin/main {head})\" = {full} ] && "
+          f"gh pr merge {n} -R sammasak/{a.repo} --squash --match-head-commit {head}")
 
 
 def flake_prs(clone: Path, prs: list[int]) -> list[int]:
@@ -903,7 +1078,7 @@ def flake_prs(clone: Path, prs: list[int]) -> list[int]:
 
 def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
     global DEADLINE
-    git(clone, "fetch", "-q", "origin", *(f"refs/pull/{n}/head:refs/prove/{n}" for n in a.prs))
+    fetched(clone, a.prs)
     picked = flake_prs(clone, a.prs)
     if not picked:
         print("batch: push-eval skipped, no PR changes flake.nix or flake.lock")
@@ -981,8 +1156,13 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
         print("status: none posted, a stack's tree is no single PR's")
     elif rc in (0, 1):
         statuses(clone, a, a.prs, rc, unknown, seconds, carried, hosts, 0, counts)
-    print(f"prove-pr: rc={rc} main={main} seconds={seconds}")
+    print(f"prove-pr: rc={rc} main={main} seconds={seconds}{metric(a)}")
     return rc
+
+
+def metric(a: argparse.Namespace) -> str:
+    return (f" prs={len(a.prs)} batch={int(a.batch)} hosts_evaluated={TOPS['evaluated']} "
+            f"hosts_reused={TOPS['reused']} built={TOPS['built']}")
 
 
 def main() -> int:
@@ -1059,7 +1239,18 @@ def main() -> int:
         if cloned.returncode:
             print(f"clone failed: {cloned.stderr.strip()}", file=sys.stderr)
             return 9
-        carried, hosts, counts = "", None, (0, 0, tuple[str, ...]())
+        carried, hosts, counts, no = "", None, (0, 0, tuple[str, ...]()), list[int]()
+        if not a.pin:
+            fetch = fetched(clone, a.prs)
+            if fetch.returncode:
+                print(f"fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
+                return 9
+            if no := refused(clone, a):
+                if not a.batch or len(no) == len(a.prs):
+                    print(f"prove-pr: rc=1 main={git(clone, 'rev-parse', 'origin/main').stdout.strip()[:12]} "
+                          f"seconds={round(time.monotonic() - start)}{metric(a)}")
+                    return 1
+                a.prs = [n for n in a.prs if n not in no]
         if a.pin:
             try:
                 rc, unknown = pin(clone, a.prs[0], a.check, a.lock), list[str]()
@@ -1068,6 +1259,7 @@ def main() -> int:
                 return 9
         elif a.batch:
             rc, unknown = batch(clone, a, cmds), list[str]()
+            rc = 1 if no and rc != 9 else rc
         else:
             rc, unknown = stack(clone, a.prs), list[str]()
             if not rc and PUSH_EVAL in cmds and not flake_prs(clone, a.prs):
