@@ -2,7 +2,7 @@
 Every tick is derived from the open sammasak items, their sammasak comments and the hosts' panes: triage, implement,
 review and fix jobs, Pi slots first, --repo order, then oldest first; links, stop labels, in-flight claims and your
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
-(snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
+(snapshot, reset, keep, idle-restart over deploy's sudo); delivery health, per-host memory headroom and one batch at a time at night; per-repo, per-host and
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
 it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
@@ -232,12 +232,31 @@ def ready(grade=EVIDENCED, files=("modules/homelab/x.nix",), statuses=None, pr=N
             "moved": moved or {}}
 
 
+NODE_QUERIES = {'up{job="node-exporter"}': ("up", 1), "node_memory_MemAvailable_bytes": ("mem", 8 * 2**30),
+                "rate(node_pressure_memory_waiting_seconds_total[5m])": ("psi", 0)}
+
+
 class Prometheus(BaseHTTPRequestHandler):
     world = None
 
     def do_GET(self):
         world = json.loads(pathlib.Path(type(self).world).read_text())
         name = parse_qs(urlparse(self.path).query).get("query", [""])[0]
+        node = NODE_QUERIES.get(name)
+        if node:
+            got = world.get(node[0], {n.split("/")[0]: node[1] for n in world.get("work", {}) or {}}
+                            if isinstance(world.get("work"), dict) else {})
+            if got == "down":
+                self.send_response(500)
+                self.end_headers()
+                return
+            body = json.dumps({"status": "success", "data": {"resultType": "vector", "result": [
+                {"metric": {"instance": n, "job": "node-exporter", "node": n}, "value": [1797940800.5, str(v)]}
+                for n, v in got.items()]}}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         work = world.get({"worker_work_entries": "work", "worker_work_entry_info": "named"}.get(name, "locked"), {})
         if work == "down":
             self.send_response(500)
@@ -279,8 +298,8 @@ def slot(name, kinds=None, host="acer-swift"):
 def prom(pairs=(), last=NOW_TS):
     out = Out()
     lab = {"harness": "claude", "model": 'x", pr=', "task": 'a", pr="9\\'}
-    for r, p, h in pairs:
-        out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo=r, pr=p, host=h)
+    for r, p, h, *at in pairs:
+        out.add("factory_pr_awaiting_live_timestamp_seconds", at[0] if at else NOW_TS - 60, **lab, repo=r, pr=p, host=h)
     out.add("factory_pr_live_timestamp_seconds", 1, **lab, repo="x", pr="90", host="acer-swift", result="pass")
     out.add("factory_pr_deployed_timestamp_seconds", 1, **lab, repo="x", pr="91", host="acer-swift")
     out.add("factory_pr_awaiting_live_timestamp_seconds", 1, **lab, repo="x", pr="92")
@@ -941,7 +960,7 @@ def closing(tmp, job, body, labels=(), busy=True, extra=None, work=0):
              "pulls": {"o/r": [pull(21, 2, *(labels if target == 21 else []), body="Closes #20")]} if target == 21 else {},
              "comments": {f"o/r#{target}": [claim(5, "dev1", job), comment(6, body), *(extra or [])]},
              "herdr": {"acer-swift": herdr(dev1="w1:p1") if busy else herdr()}, "work": {"acer-swift/dev1": work}}
-    return run(tmp, world, slots=[slot("dev1")], args=APPLY, wip=prom([("x", "1", "a"), ("x", "2", "b")]))
+    return run(tmp, world, slots=[slot("dev1")], args=APPLY, wip=prom([("x", "1", "acer-swift", 1)]))
 
 
 TRIAGE = [("duplicate", ["duplicate"]), ("wontfix", ["wontfix"]), ("tracking", [HOLD, "tracking"]),
@@ -1194,32 +1213,60 @@ def check_contract(tmp, skills):
 def check_wip(tmp):
     world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]}}
     slots = [slot("dev1"), slot("dev2")]
-    one = prom([("nixos-config", "1", "acer-swift"), ("nixos-config", "1", "black-pi")], last=NOW_TS - 19 * 60)
-    two = prom([("nixos-config", "1", "acer-swift"), ("nixos-config", "2", "black-pi")])
     limited = [("acer-swift-dev1", "o/r#8", "triage")]
     picked = [("acer-swift-dev1", "o/r#7", "implement"), ("acer-swift-dev2", "o/r#8", "triage")]
-    for what, wip, now, want in [
-            ("1 by day (one PR on two hosts, series without a host or of another name uncounted)", one, NOW, picked),
-            ("2 by day", two, NOW, limited),
-            ("1 at 23:00", prom([("x", "1", "a")], last=NOW_TS + 11 * 3600), "2026-12-22T23:00:00+00:00", limited),
-            ("1 at 07:00, the night wrapping past midnight", prom([("x", "1", "a")], last=NOW_TS - 5 * 3600),
-             "2026-12-22T07:00:00+00:00", limited),
-            ("0 at 07:00", prom(last=NOW_TS - 5 * 3600), "2026-12-22T07:00:00+00:00", picked),
-            ("missing", False, NOW, limited), ("stale", prom(last=NOW_TS - 21 * 60), NOW, limited),
-            ("without a last run", prom(last=None), NOW, limited), ("with a NaN last run", prom(last="NaN"), NOW, limited),
-            ("with an infinite last run", prom(last="+Inf"), NOW, limited),
-            ("1 batch over two awaiting PRs", two + "factory_wip_batches_total 1\n", NOW, picked),
-            ("2 batches over one awaiting PR", one + "factory_wip_batches_total 2\n", NOW, limited),
-            ("0 batches", two + 'factory_wip_batches{host="acer-swift"} 0\nfactory_wip_batches_total 0\n', NOW, picked),
-            ("per-host batches with no total, by the PR count", one + 'factory_wip_batches{host="acer-swift"} 3\n', NOW,
-             picked),
-            ("a NaN batch total", one + "factory_wip_batches_total NaN\n", NOW, limited),
-            ("a negative batch total", one + "factory_wip_batches_total -1\n", NOW, limited),
-            ("a fractional batch total", one + "factory_wip_batches_total 0.5\n", NOW, limited),
-            ("a batch total with a failed source", one + 'factory_wip_batches_total 0\n'
-             'factory_outcomes_source_failed{source="nixos-config"} 1\n', NOW, limited)]:
-        r = run(tmp, world, slots=slots, wip=wip, now=now)
-        check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
+    old, fresh = NOW_TS - 91 * 60, NOW_TS - 89 * 60
+    up = {"acer-swift": 1, "black-pi": 1, "msi-ms7758": 0, LOCAL: 1}
+    pi = ("--repo", "o/r", "--deploy-nodes", "black-pi=black-pi,msi-ms7758", "--deploy-nodes", f"lenovo={LOCAL}")
+    for what, wip, extra, now, want, logged in [
+            ("awaiting live only on a host that is off", prom([("x", "1", "asus-b460m", 1)]), {}, NOW, picked,
+             "delivery healthy: 0 awaiting live, oldest 0 min"),
+            ("awaiting live 89 min on an up host", prom([("x", "1", "acer-swift", fresh)]), {}, NOW, picked,
+             "delivery healthy: 1 awaiting live, oldest 89 min"),
+            ("awaiting live 91 min on an up host", prom([("x", "1", "acer-swift", fresh), ("x", "2", "acer-swift", old)]),
+             {}, NOW, limited, "delivery unhealthy, x#2 awaits live on acer-swift for 91 min, over 90"),
+            ("awaiting live 91 min on black-pi while its builder msi is off", prom([("x", "1", "black-pi", old)]), {},
+             NOW, picked, "delivery healthy: 0 awaiting live"),
+            ("awaiting live 91 min on black-pi with its builder msi up", prom([("x", "1", "black-pi", old)]),
+             {"up": {**up, "msi-ms7758": 1}}, NOW, limited, "x#1 awaits live on black-pi for 91 min"),
+            ("awaiting live 91 min on lenovo, read by its node", prom([("x", "1", "lenovo", old)]), {}, NOW, limited,
+             "x#1 awaits live on lenovo for 91 min"),
+            ("a --live-bound of 120 min over 91 min", prom([("x", "1", "acer-swift", old)]), {"args": ("--live-bound", "120")},
+             NOW, picked, "delivery healthy: 1 awaiting live, oldest 91 min"),
+            ("awaiting live with no time", prom() + 'factory_pr_awaiting_live_timestamp_seconds{host="acer-swift"} NaN\n',
+             {}, NOW, limited, "is no time, delivery is unknown"),
+            ("awaiting live 30 min at 23:00", prom([("x", "1", "acer-swift", NOW_TS + 10.5 * 3600)],
+                                                   last=NOW_TS + 11 * 3600), {}, "2026-12-22T23:00:00+00:00", picked,
+             "delivery healthy: 1 awaiting live, oldest 30 min"),
+            ("up unread", prom(), {"up": "down"}, NOW, limited, "delivery unhealthy, up unknown"),
+            ("missing", False, {}, NOW, limited, "delivery unhealthy, factory.prom unknown"),
+            ("stale", prom(last=NOW_TS - 21 * 60), {}, NOW, limited, "is not within"),
+            ("without a last run", prom(last=None), {}, NOW, limited, "factory.prom unknown"),
+            ("with a NaN last run", prom(last="NaN"), {}, NOW, limited, "factory.prom unknown"),
+            ("with an infinite last run", prom(last="+Inf"), {}, NOW, limited, "factory.prom unknown"),
+            ("with a failed source", prom() + 'factory_outcomes_source_failed{source="nixos-config"} 1\n', {}, NOW,
+             limited, "a source failed its read")]:
+        r = run(tmp, {**world, "up": extra.get("up", up)}, slots=slots, wip=wip, now=now, args=(*pi, *extra.get("args", ())))
+        check(r.rc == 0 and r.claims() == want and logged in r.err,
+              f"delivery {what}: {want}, {logged!r} logged ({r.claims()}, {r.err[-300:]})")
+    two = [slot("dev1"), slot("dev2", host="msi-ms7758")]
+    hw = {**world, "herdr": {"acer-swift": herdr(), "msi-ms7758": herdr()},
+          "work": {"acer-swift/dev1": 0, "msi-ms7758/dev2": 0}}
+    msi = [("acer-swift-dev1", "o/r#8", "triage"), ("msi-ms7758-dev2", "o/r#7", "implement")]
+    for what, extra, want, logged in [
+            ("acer's MemAvailable under 3 GiB", {"mem": {"acer-swift": 2.9 * 2**30, "msi-ms7758": 8 * 2**30}}, msi,
+             "acer-swift: MemAvailable 2.9 GiB, memory pressure 0.00: no new implement or fix job"),
+            ("acer's memory pressure at 0.2", {"psi": {"acer-swift": 0.2, "msi-ms7758": 0.1}}, msi,
+             "acer-swift: MemAvailable 8.0 GiB, memory pressure 0.20"),
+            ("no MemAvailable series for acer", {"mem": {"msi-ms7758": 8 * 2**30}}, msi,
+             "acer-swift: MemAvailable unknown"),
+            ("a failed pressure query", {"psi": "down"}, [("acer-swift-dev1", "o/r#8", "triage")],
+             "msi-ms7758: MemAvailable unknown, memory pressure unknown"),
+            ("both hosts with headroom", {}, [("acer-swift-dev1", "o/r#7", "implement"), ("msi-ms7758-dev2", "o/r#8", "triage")],
+             "delivery healthy")]:
+        r = run(tmp, {**hw, **extra}, slots=two, wip=prom())
+        check(r.rc == 0 and r.claims() == want and logged in r.err,
+              f"capacity with {what}: {want}, {logged!r} logged ({r.claims()}, {r.err[-300:]})")
 
 
 def check_window(tmp):
@@ -2467,13 +2514,13 @@ PROTECTED_FILES = [
 def check_merge(tmp):
     args = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply")
     merge = ["pr", "merge", "21", "-R", MERGE_REPO, "--squash", "--match-head-commit", HEAD]
-    limit = prom([("x", "1", "acer-swift"), ("x", "2", "acer-swift")])
+    limit = prom([("x", "1", "acer-swift", 1), ("x", "2", "acer-swift")])
     body = (f"body=Picker merge (#2101): head {HEAD}, graded 9/10 with Evidence: by an independent review on this "
             f"head, prove/pr-plus-main success (main={MAIN[:12]} tree=0123456789ab 612s hosts=8/8{LIVE_OK}) made on main {MAIN[:12]}, "
             f"merged into main {MAIN}; evidence nix build .#checks.x86_64-linux.x: ok")
 
-    def go(world, wip=None, a=args):
-        return run(tmp, world, slots=[REVIEWER], wip=wip, args=a)
+    def go(world, wip=None, a=args, now=NOW):
+        return run(tmp, world, slots=[REVIEWER], wip=wip, args=a, now=now)
 
     def reads(r, route):
         at = r.calls.index(["gh", *merge]) if ["gh", *merge] in r.calls else len(r.calls)
@@ -2536,6 +2583,18 @@ def check_merge(tmp):
     r = go(ready(files=("docs/x.md", "README.md", "CHANGELOG.md", {"filename": "docs/b.md", "previous_filename": "docs/a.md"})),
            limit)
     check(r.rc == 0 and r.merges() == [merge], f"at the WIP limit a prose-only PR is still merged ({r.merges()}, {r.err[-300:]})")
+    late, at11 = "2026-12-22T23:00:00+00:00", NOW_TS + 11 * 3600
+    for what, files, wip, want, logged in [
+            ("a host-changing PR while a batch awaits live on an up host", ("modules/homelab/y.nix",),
+             prom([("x", "1", "acer-swift", at11 - 60)], last=at11), [], "night, x#1 awaits live on acer-swift"),
+            ("a prose-only PR while a batch awaits live on an up host", ("docs/y.md",),
+             prom([("x", "1", "acer-swift", at11 - 60)], last=at11), [merge], "delivery healthy: 1 awaiting live"),
+            ("a host-changing PR while a batch awaits live only on a host that is off", ("modules/homelab/y.nix",),
+             prom([("x", "1", "black-pi", at11 - 60)], last=at11), [merge], "delivery healthy: 0 awaiting live")]:
+        r = go({**ready(files=files), "up": {"acer-swift": 1, "black-pi": 0}}, wip, now=late)
+        check(r.rc == 0 and r.merges() == want and logged in r.err,
+              f"at night {what} is {'merged' if want else 'not merged'}, {logged!r} logged ({r.merges()}, "
+              f"{r.err[-300:]})")
     r = go(ready(files=("docs/x.md",), statuses=[status(live="")]))
     check(r.rc == 0 and r.merges() == [merge], f"a prose-only PR whose proof reads no live check is merged "
                                                f"({r.merges()}, {r.err[-300:]})")
@@ -2726,7 +2785,7 @@ def check_merge(tmp):
              ready(grade=f"Grade: 4/10 (head {HEAD})\nEvidence: x: fail\nQuoted:\nGrade: 9/10 (head {HEAD})"), None,
              "a later or quoted grade under 9"),
             ("a host-changing PR with a failed source in the WIP file",
-             ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 1\n', "WIP-limited"),
+             ready(), prom() + 'factory_outcomes_source_failed{source="nixos-config"} 1\n', "delivery unhealthy"),
             ("the implementer's signed 9/10 inside another slot's review window", window, None,
              "not signed by its review slot"),
             ("an unsigned 9/10 in a review window", ready(comments=unsigned), None, "not signed by its review slot"),
@@ -2734,7 +2793,7 @@ def check_merge(tmp):
              ready(comments=[unsigned[0], comment(11, f"{EVIDENCED}\n\n-- acer-swift-pi2\nmore"), *unsigned[2:]]), None,
              "not signed by its review slot"),
             ("a non-markdown file under docs/ at the WIP limit", ready(files=("docs/x.md", "docs/artex/scope.json")), limit,
-             "WIP-limited"),
+             "delivery unhealthy"),
             ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None, "GitHub reports a conflict"),
             ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None, "GitHub reports a conflict"),
             ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]),
@@ -2745,12 +2804,12 @@ def check_merge(tmp):
              ready(moved={f"repos/{MERGE_REPO}/pulls/21": [1, {"head": {"ref": "x", "sha": OLD_HEAD}}]}), None,
              "not mergeable"),
             ("a files list shorter than changed_files", ready(pr={"changed_files": 2}), None, "files unread"),
-            ("a host-changing PR at the WIP limit", ready(), limit, "WIP-limited"),
-            ("a host-changing PR with the WIP count unknown", ready(), False, "WIP-limited"),
+            ("a host-changing PR at the WIP limit", ready(), limit, "delivery unhealthy"),
+            ("a host-changing PR with the WIP count unknown", ready(), False, "delivery unhealthy"),
             ("a docs and a module change at the WIP limit", ready(files=("docs/x.md", "modules/x.nix")), limit,
-             "WIP-limited"),
+             "delivery unhealthy"),
             ("a README outside the repo root and docs at the WIP limit", ready(files=("pkgs/y/README.md",)), limit,
-             "WIP-limited"),
+             "delivery unhealthy"),
             ("a rename out of CLAUDE.md", ready(files=({"filename": "docs/y.md", "previous_filename": "CLAUDE.md"},)),
              None, "a protected file"),
             *[(f"a change to {f}", ready(files=("docs/x.md", f)), None, "a protected file") for f in PROTECTED_FILES]]:
@@ -3387,6 +3446,9 @@ def check_unit(tmp, path, github_hosts):
           f"Saturday and Sunday from 11:00) and on lenovo "
           f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
           f"alone (#2624), no Pi slot ({slots})")
+    check({"black-pi=black-pi,msi-ms7758", f"lenovo={LOCAL}", "acer-swift=acer-swift"}
+          <= {a for k, a in enumerate(argv) if k and argv[k - 1] == "--deploy-nodes"},
+          f"the unit names each host's node and black-pi's builder msi as the nodes its deploy needs up ({argv})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")

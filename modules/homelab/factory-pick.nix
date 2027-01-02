@@ -106,6 +106,16 @@ let
   ) config.sam.herdr.machines;
   inherit (config.homelab.factoryPick) hooks;
   inherit (lib.importJSON ../../pkgs/factory-machine/table.json) rows;
+  deployNodes = lib.concatLists (
+    lib.mapAttrsToList (h: t: [
+      "--deploy-nodes"
+      "${h}=${
+        lib.concatStringsSep "," (
+          [ (t.hostDir or h) ] ++ (config.homelab.deployUnits.hosts.${h}.needs or [ ])
+        )
+      }"
+    ]) (import ../../flake-modules/hosts.nix).configurations.nixos
+  );
   named = h: "${h.machine} ${h.from} -> ${h.to} (${h.unit})";
   offRow = lib.filter (
     h:
@@ -183,35 +193,38 @@ in
           Nice = 10;
           CPUWeight = 800;
           IOWeight = 800;
-          ExecStart = lib.escapeShellArgs [
-            (lib.getExe picker)
-            "--apply"
-            "--repo"
-            "sammasak/herman"
-            "--repo"
-            "sammasak/nixos-config"
-            "--repo"
-            "sammasak/skills"
-            "--slots"
-            config.homelab.factoryPick.slotsFile
-            "--wip-file"
-            "/var/lib/factory-outcomes/factory.prom"
-            "--night"
-            "${night.start}-${night.end}"
-            "--prometheus"
-            config.sam.fleet.listeners.prometheus.url
-            "--prove"
-            "acer-swift"
-            "--merge"
-            "--reviews"
-            "%S/factory-pick/reviews.json"
-            "--stamp"
-            stamp
-            "--transitions"
-            "${stampDir}/factory-transitions.prom"
-            "--hooks"
-            (pkgs.writeText "factory-pick-hooks.json" (builtins.toJSON hooks))
-          ];
+          ExecStart = lib.escapeShellArgs (
+            [
+              (lib.getExe picker)
+              "--apply"
+              "--repo"
+              "sammasak/herman"
+              "--repo"
+              "sammasak/nixos-config"
+              "--repo"
+              "sammasak/skills"
+              "--slots"
+              config.homelab.factoryPick.slotsFile
+              "--wip-file"
+              "/var/lib/factory-outcomes/factory.prom"
+              "--night"
+              "${night.start}-${night.end}"
+              "--prometheus"
+              config.sam.fleet.listeners.prometheus.url
+              "--prove"
+              "acer-swift"
+              "--merge"
+              "--reviews"
+              "%S/factory-pick/reviews.json"
+              "--stamp"
+              stamp
+              "--transitions"
+              "${stampDir}/factory-transitions.prom"
+              "--hooks"
+              (pkgs.writeText "factory-pick-hooks.json" (builtins.toJSON hooks))
+            ]
+            ++ deployNodes
+          );
         };
       };
       services."factory-hook-merged@" = {
