@@ -141,6 +141,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv tasks run herman:web-dist",
           "devenv tasks run herman:bundle-freshness"]
@@ -408,7 +409,7 @@ def sound(e: object) -> bool:
         and isinstance(c, list) and len(c) == 2 and all(type(x) is int and x >= 0 for x in c)
 
 
-def greens() -> dict[str, dict]:
+def greens() -> dict[str, dict[str, Any]]:
     try:
         r = json.loads(GREEN.read_text())
     except (OSError, ValueError):
@@ -433,7 +434,7 @@ def remember(clone: Path, hosts: tuple[int, int, list[str]], counts: tuple[int, 
         print(f"green tree not recorded: {e}")
 
 
-def reproved(clone: Path) -> tuple[str, tuple[int, int, list[str]], tuple[int, int, tuple[str, ...]]] | None:
+def reproved(clone: Path) -> tuple[str, tuple[int, int, list[str]] | None, tuple[int, int, tuple[str, ...]]] | None:
     tree = git(clone, "rev-parse", "HEAD^{tree}").stdout.strip()
     e = greens().get(tree)
     if e is None:
