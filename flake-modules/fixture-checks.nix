@@ -156,15 +156,28 @@ in
             let
               units = lib.filterAttrs (
                 n: _:
-                builtins.match "(nav-metrics|shunt-metrics|adguard-textfile|worker-snapshot-dev[0-9]+@).*" n != null
+                builtins.match "(nav-metrics|shunt-metrics|adguard-textfile|shipping-metrics|backup-metrics|worker-snapshot-dev[0-9]+@).*" n
+                != null
               ) hosts.lenovo.config.systemd.services;
               starts = lib.mapAttrs (
                 _: u: lib.hasPrefix "${textfilePython} -I " (toString u.serviceConfig.ExecStart)
               ) units;
-              wrong = lib.attrNames (lib.filterAttrs (_: ok: !ok) starts);
+              hooks = hosts.lenovo.config.systemd.services.authentik-offhost.serviceConfig.ExecStartPost;
+              record = lib.filter (lib.hasPrefix "-${pkgs.coreutils}/bin/timeout --kill-after=2s 10s ${textfilePython} -I ") hooks;
+              wrong =
+                lib.attrNames (lib.filterAttrs (_: ok: !ok) starts)
+                ++ lib.optional (lib.length record != 1 || lib.length hooks != 1) "authentik-offhost's record hook";
             in
             assert lib.assertMsg
-              (units ? adguard-textfile && lib.length (lib.attrNames units) >= 8 && wrong == [ ])
+              (
+                lib.all (n: units ? ${n}) [
+                  "adguard-textfile"
+                  "shipping-metrics"
+                  "backup-metrics"
+                ]
+                && lib.length (lib.attrNames units) >= 10
+                && wrong == [ ]
+              )
               "prom-textfile-units: lenovo's ${toString (lib.attrNames units)} must run under the prom-textfile python, which has the module the scripts import; wrong: ${toString wrong}";
             pkgs.runCommand "prom-textfile-units" { } "touch $out";
           shunt-metrics = run "shunt-metrics" [ pkgs.ruff pkgs.mypy ] { } ''

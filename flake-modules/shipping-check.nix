@@ -60,7 +60,9 @@ in
               names=${../scripts/shipping-names.py}
               dash=${../modules/homelab/monitoring/dashboards/shipping.json}
               pol=${../modules/homelab/monitoring/shipping-policy.json}
-              python3 -I ${../scripts/shipping-metrics.py} --list > emitted
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/shipping-metrics.py} --list > emitted
               python3 -I $names emitted ${rules} $dash $pol
               jq '.groups[0].rules += [{record: "seeded", expr: "shipping_seeded_unknown > 1"}]' ${rules} > seeded-rule.json
               if python3 -I $names emitted seeded-rule.json $dash $pol; then echo "a rule naming an unknown metric passed" >&2; exit 1; fi

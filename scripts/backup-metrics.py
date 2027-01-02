@@ -8,25 +8,11 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import tempfile
 import time
 
+import prom_textfile
+
 VALIDATIONS = {"archive_list", "scratch_restore"}
-
-
-def atomic_write(path: Path, text: str, mode: int) -> None:
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
-            temporary = stream.name
-            os.fchmod(stream.fileno(), mode)
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None and os.path.exists(temporary):
-            os.unlink(temporary)
 
 
 def valid_unit(unit: str) -> str:
@@ -51,7 +37,7 @@ def record(unit: str, directory: Path) -> None:
         raise ValueError("backup main process has not completed successfully")
     metadata = {"version": 1, "unit": unit,
                 "completed_at": time.time() - (monotonic_now - end), "duration_seconds": end - start}
-    atomic_write(directory / "success.json", json.dumps(metadata) + "\n", 0o600)
+    prom_textfile.write(str(directory / "success.json"), json.dumps(metadata) + "\n", mode=0o600)
 
 
 def completion_values(metadata: object, unit: str, now: float) -> tuple[float, float]:
@@ -108,7 +94,7 @@ def collect(jobs: dict[str, str], state_root: Path, output: Path) -> None:
             f"homelab_backup_last_success_duration_seconds{labels} {duration}",
         ])
     lines.append(f"homelab_backup_collector_last_success_timestamp_seconds {now}")
-    atomic_write(output, "\n".join(lines) + "\n", 0o644)
+    prom_textfile.write(str(output), "\n".join(lines) + "\n")
 
 
 def main() -> None:

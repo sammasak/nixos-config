@@ -72,6 +72,32 @@ let
       assert not [line for line in body if line.startswith("homelab_nixos_textfile_failed")], out
       assert not ADGUARD or (int(stats[2][1]) >= switch and "homelab_dns_up 1" in body), out
     '';
+  backupShipping =
+    pkgs: ssh: shipping:
+    pkgs.writers.writePython3Bin "backup-shipping" { flakeIgnore = [ "E501" ]; } ''
+      import subprocess
+      import sys
+
+      SHIPPING = ${if shipping then "True" else "False"}
+      FILES = ["/run/node-exporter-textfile/backup.prom"] + (["/var/lib/shipping-metrics/shipping.prom"] if SHIPPING else [])
+      units = "backup-metrics.service" + (" shipping-metrics.service" if SHIPPING else "")
+      done = subprocess.run(
+          ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+           f"deploy@{sys.argv[1]}",
+           f"sudo systemctl start {units} && stat -c '%a %Y' {' '.join(FILES)} && stat -c %Y /run/current-system && cat {' '.join(FILES)}"],
+          capture_output=True, text=True, timeout=330, check=False,
+      )
+      assert done.returncode == 0, (done.returncode, done.stderr)
+      out = done.stdout.splitlines()
+      n = len(FILES)
+      stats = [line.split() for line in out[:n]]
+      switch = int(out[n])
+      body = out[n + 1:]
+      assert [m for m, _ in stats] == ["644"] * n and all(int(t) >= switch for _, t in stats), out
+      assert len([line for line in body if line.startswith("homelab_backup_collector_last_success_timestamp_seconds ")]) == 1, out
+      assert [line for line in body if line.startswith("homelab_backup_metadata_available{")], out
+      assert not SHIPPING or "shipping_collector_authenticated 1" in body, out
+    '';
   assistantModelsBound = 60;
   assistantModels =
     pkgs: ssh: bound: listen:
@@ -184,6 +210,33 @@ in
             done
             touch $out
           '';
+        live-check-backup-shipping =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\n";
+            check = shipping: lib.getExe (backupShipping pkgs ssh shipping);
+            backup = "homelab_backup_metadata_available{backup=\"a\",validation=\"archive_list\"} 1\nhomelab_backup_collector_last_success_timestamp_seconds 150\n";
+            good = "644 200\n100\n${backup}";
+            lenovo = "644 200\n644 210\n100\n${backup}shipping_collector_authenticated 1\n";
+          in
+          pkgs.runCommand "live-check-backup-shipping" { } ''
+            REPLY=$'${good}' ${check false} host
+            REPLY=$'${lenovo}' ${check true} host
+            for reply in $'${lib.replaceStrings [ "644 200" ] [ "600 200" ] good}' $'${
+              lib.replaceStrings [ "644 200" ] [ "644 99" ] good
+            }' $'${
+              lib.replaceStrings [ "homelab_backup_collector_last_success_timestamp_seconds 150\n" ] [ "" ] good
+            }' $'${
+              lib.replaceStrings [ "homelab_backup_metadata_available{" ] [ "x{" ] good
+            }' $'${good}homelab_backup_collector_last_success_timestamp_seconds 160\n' ""; do
+              if REPLY="$reply" ${check false} host; then echo "backup-shipping: passed on $reply" >&2; exit 1; fi
+            done
+            for reply in $'${lib.replaceStrings [ "644 210" ] [ "600 210" ] lenovo}' $'${
+              lib.replaceStrings [ "644 210" ] [ "644 99" ] lenovo
+            }' $'${lib.replaceStrings [ "authenticated 1" ] [ "authenticated 0" ] lenovo}' $'${good}'; do
+              if REPLY="$reply" ${check true} host; then echo "backup-shipping shipping: passed on $reply" >&2; exit 1; fi
+            done
+            touch $out
+          '';
         live-check-assistant-models =
           let
             ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
@@ -216,6 +269,7 @@ in
       asus-b460m = { inherit host-healthy nav-metrics textfile-writers; };
       acer-swift = {
         inherit host-healthy nav-metrics textfile-writers;
+        backup-shipping = backupShipping pkgs (lib.getExe' pkgs.openssh "ssh") false;
         open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
           import subprocess
           import sys
@@ -354,6 +408,7 @@ in
         '';
         inherit host-healthy nav-metrics;
         textfile-writers = textfileWriters pkgs (lib.getExe' pkgs.openssh "ssh") true;
+        backup-shipping = backupShipping pkgs (lib.getExe' pkgs.openssh "ssh") true;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }

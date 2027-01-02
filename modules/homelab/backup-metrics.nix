@@ -8,14 +8,9 @@
 let
   cfg = config.homelab.backupMetrics;
   root = "/var/lib/backup-metrics";
-  helper = pkgs.writeShellApplication {
-    name = "backup-metrics";
-    runtimeInputs = [
-      pkgs.python3
-      pkgs.systemd
-    ];
-    text = ''exec python3 -I ${../../scripts/backup-metrics.py} "$@"'';
-  };
+  run = "${
+    lib.getExe (pkgs.callPackage ../../pkgs/prom-textfile/package.nix { })
+  } -I ${../../scripts/backup-metrics.py}";
   jobs = pkgs.writeText "backup-metrics-jobs.json" (builtins.toJSON cfg.jobs);
 in
 {
@@ -32,12 +27,13 @@ in
   config = lib.mkIf (cfg.jobs != { }) {
     systemd.services =
       lib.mapAttrs (unit: _: {
+        path = [ pkgs.systemd ];
         serviceConfig = {
           StateDirectory = lib.mkAfter [ "backup-metrics/${unit}" ];
           StateDirectoryMode = lib.mkDefault "0700";
           # A failed metric write must not turn a successfully completed backup into a failed backup.
           ExecStartPost = lib.mkAfter [
-            "-${pkgs.coreutils}/bin/timeout --kill-after=2s 10s ${lib.getExe helper} record ${unit} ${root}/${unit}"
+            "-${pkgs.coreutils}/bin/timeout --kill-after=2s 10s ${run} record ${unit} ${root}/${unit}"
           ];
         };
       }) cfg.jobs
@@ -47,7 +43,7 @@ in
           after = [ "systemd-tmpfiles-setup.service" ];
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = "${lib.getExe helper} collect ${jobs}";
+            ExecStart = "${run} collect ${jobs}";
             User = "root";
             ProtectSystem = "strict";
             ReadWritePaths = [ "/run/node-exporter-textfile" ];
