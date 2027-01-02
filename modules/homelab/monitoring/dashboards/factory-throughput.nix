@@ -92,12 +92,14 @@ let
       steps ? [ ],
       stacked ? false,
       log ? false,
+      interval ? null,
       overrides ? [ ],
     }:
     {
       type = "timeseries";
       inherit title description gridPos;
       datasource = prom;
+      ${if interval == null then null else "interval"} = interval;
       targets = lib.imap0 (
         i: t: ranged (lib.elemAt (lib.stringToCharacters "ABCDEFGHIJ") i) (lib.head t) (lib.last t)
       ) targets;
@@ -117,14 +119,13 @@ let
             fillOpacity = if stacked then 40 else 0;
             showPoints = "never";
             spanNulls = false;
-            axisSoftMin = 0;
-            axisLabel = unit;
             stacking = {
               mode = if stacked then "normal" else "none";
               group = "A";
             };
             thresholdsStyle.mode = if steps == [ ] then "off" else "line";
           }
+          // lib.optionalAttrs (!log) { axisSoftMin = 0; }
           // lib.optionalAttrs log {
             scaleDistribution = {
               type = "log";
@@ -204,9 +205,9 @@ let
     panels = page.numbered [
       (page.tile {
         title = "Throughput now against its own 7-day average";
-        description = "PRs delivered (read live) in the last 24 h as a share of the same count's average over 7 days. Green from ${percent healthy} % (no alert at that line); FactoryThroughputLow fires under ${percent rules.throughputLow} % for 6 h.";
+        description = "PRs delivered (read live) in the last 24 h as a share of the same count's average over 7 days. No data while there is no 7-day average. Green from ${percent healthy} % (no alert at that line); FactoryThroughputLow fires under ${percent rules.throughputLow} % for 6 h.";
         gridPos = grid 0 0 24 4;
-        expr = "${delivered} / ${average}";
+        expr = "${delivered} / (${average} > 0)";
         unit = "percentunit";
         steps = [
           (step status.over null)
@@ -218,6 +219,7 @@ let
         title = "Changes merged and delivered in 24 h";
         description = "PRs merged in the 24 h before each point, per repository, and deploy-repository PRs whose delivery finished (read live) in that time. The grey line is ${percent healthy} % of delivered's 7-day average (no alert); the red line is where FactoryThroughputLow fires after 6 h below it.";
         gridPos = grid 0 5 24 8;
+        interval = "1h";
         unit = "suffix: PRs";
         targets = [
           [
@@ -241,13 +243,17 @@ let
       (section "Workers" 13)
       (chart {
         title = "Worker slots busy and free";
-        description = "Worker slots per slot host by what they do. The grey lines are each host's slots in all, the most that can be busy (no alert). The red line is the busy count below which a slot that takes implement jobs is free; it is drawn only while an issue is ready, and FactoryReadyUnclaimed fires after 15 min below it.";
+        description = "Worker slots per slot host by what they do. The grey lines are each host's slots in all, the most that can be busy (no alert). The red line is the busy count, against Busy, all hosts, below which a slot that takes implement jobs is free; it is drawn only while an issue is ready, and FactoryReadyUnclaimed fires after 15 min below it.";
         gridPos = grid 0 14 24 8;
         unit = "suffix: slots";
         targets = [
           [
             ''sum by (host) (factory_slots{${job},state="busy"})''
             "Busy, {{host}}"
+          ]
+          [
+            ''sum(factory_slots{${job},state="busy"})''
+            "Busy, all hosts"
           ]
           [
             ''sum by (host) (factory_slots{${job},state="free"})''
@@ -348,7 +354,6 @@ let
           (byRegexp "^Cost, .*" [
             (prop "unit" "currencyUSD")
             (prop "custom.axisPlacement" "right")
-            (prop "custom.axisLabel" "USD")
           ])
         ];
       })

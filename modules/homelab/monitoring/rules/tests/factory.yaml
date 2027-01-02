@@ -787,6 +787,17 @@ tests:
         alertname: FactoryThroughputLow
         exp_alerts: []
 
+  - interval: 5m
+    input_series:
+      - series: 'factory_prs_delivered_24h{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '10x287 6x96'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+300x384'
+    alert_rule_test:
+      - eval_time: 31h
+        alertname: FactoryThroughputLow
+        exp_alerts: []
+
   - interval: 1m
     input_series:
       - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="busy"}'
