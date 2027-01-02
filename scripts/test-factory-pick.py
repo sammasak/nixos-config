@@ -3418,6 +3418,20 @@ def check_comments_cache(tmp):
     check(r.rc == 0 and reads(r) == 0 and sorted(json.loads(cache.read_text())) == ["o/r#21", "o/r#22"]
           and not list(d.glob("*.tmp")), f"an item no longer listed leaves the cache ({cache.read_text()[:300]})")
     cache.unlink()
+    both = ("--repo", "o/r", "--repo", "o/s", "--apply")
+    pair = {"issues": {"o/r": [keyed(issue(40, 1))], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, pair, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 2 and sorted(json.loads(cache.read_text())) == ["o/r#40", "o/s#41"],
+          f"an --apply pass over two repos caches both ({reads(r)}, {cache.read_text()[:300]})")
+    later = {"issues": {"o/r": [keyed(issue(40, 1), at="2026-12-22T11:00:00Z")], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, {**later, "fail": {"gh": ["repos/o/s/issues?state=open"]}}, slots=[slot("dev1")], args=both)
+    kept = json.loads(cache.read_text())
+    check(r.rc == 0 and reads(r) == 1 and sorted(kept) == ["o/r#40", "o/s#41"]
+          and kept["o/r#40"][0] == ["2026-12-22T11:00:00Z", 0],
+          f"a repo whose read failed keeps its cached entries and the other repo is rewritten ({reads(r)}, {kept})")
+    r = run(d, later, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 0, f"the kept entries of a repo serve its next pass ({reads(r)}, {r.err[-300:]})")
+    cache.unlink()
     r = run(d, base, slots=[slot("dev1"), slot("pi1")], args=("--repo", "o/r", "--dry-run"))
     check(r.rc == 0 and reads(r) == 3 and not cache.exists(), f"a dry run writes no cache ({r.err[-300:]})")
     done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
