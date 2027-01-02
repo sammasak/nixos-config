@@ -9,7 +9,7 @@
     # build I/O mid-deploy is the lesser risk to its services.
     acer-swift = { roles = [ "base" "laptop" "homelab-agent" "runtime-host" ]; deploy = { remoteBuild = true; activationTimeout = 1200; }; };
 
-    # remoteBuild for the same reason; only reachable in its Mon-Fri ~08:30-21:00 power window.
+    # remoteBuild for the same reason; only reachable in its power window (Mon-Fri ~08:30-21:00, Sat-Sun 11:00-21:00).
     msi-ms7758 = { roles = [ "base" "homelab-agent" "runtime-host" ]; deploy.remoteBuild = true; };
 
     # remoteBuild as msi; a Windows dual-boot worker.

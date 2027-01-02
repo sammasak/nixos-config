@@ -73,11 +73,11 @@ let
     if alwaysOn h then
       null
     else
-      {
-        days = days (lib.head (parsed h.power.wake));
-        wake = lib.last (parsed h.power.wake);
+      map (wake: {
+        days = days (lib.head (parsed wake));
+        wake = lib.last (parsed wake);
         off = lib.last (parsed h.power.off);
-      };
+      }) (lib.toList h.power.wake);
   windowed = lib.filter (m: !alwaysOn config.sam.fleet.hosts.${m.label}) config.sam.herdr.machines;
   slots = lib.concatMap (
     m:
@@ -263,15 +263,20 @@ in
           m:
           let
             p = config.sam.fleet.hosts.${m.label}.power;
-            w = edge p.wake;
             o = edge p.off;
           in
-          w != null
-          && o != null
-          && valid (lib.head w)
+          o != null
           && valid (lib.head o)
-          && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
-          && lib.last w < lib.last o
+          && lib.all (
+            wake:
+            let
+              w = edge wake;
+            in
+            w != null
+            && valid (lib.head w)
+            && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
+            && lib.last w < lib.last o
+          ) (lib.toList p.wake)
         ) windowed;
         message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` off on every day it wakes and wake before off (${
           toString (map (m: m.label) windowed)
