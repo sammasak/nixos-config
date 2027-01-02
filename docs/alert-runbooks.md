@@ -394,6 +394,15 @@ The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
 
+## FactoryThroughputLow
+
+Fires: for 6 h, `factory_prs_delivered_24h` (deploy-repository PRs whose delivery finished in 24 h) summed is under
+half its own `avg_over_time` over 7 days, while `factory_outcomes_last_run_timestamp_seconds` is under 20 min old. The
+ratio is `throughputLow` in `modules/homelab/monitoring/rules/factory.nix`, which also draws the line on the
+throughput page (`/d/factory-throughput`). A stale exporter holds it off: FactoryOutcomesStale covers that.
+First: open the throughput page over 7 days and find the panel that fell with Delivered (busy slots, ready items,
+waiting past a limit, lead time, quotas), then take that panel's alert runbook.
+
 ## FactoryFixRoundsOverBound
 
 Fires: in 7 days `factory_transition_total` rose more on the work-item fix head_pushed row than 3 times the items

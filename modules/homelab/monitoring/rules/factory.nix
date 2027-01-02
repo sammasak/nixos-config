@@ -11,19 +11,22 @@ let
     lib.foldl' lib.max (lib.elemAt s 3) (
       map (z: lib.elemAt z 3) (lib.filter (z: lib.elemAt z 1 == lib.elemAt s 1) (workItem table.sizes))
     );
+  repos = "herman|nixos-config|skills";
+  throughputLow = 0.5;
   series =
-    state:
-    ''factory_state_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="${state}"}'';
+    state: ''factory_state_oldest_seconds{job="node-exporter",repo=~"${repos}",state="${state}"}'';
   over = lib.concatMapStringsSep " or " (
     s: "${series (lib.elemAt s 1)} > 2 * ${toString (limit s)} * 60"
   ) limited;
   rendered =
     lib.replaceStrings
-      [ "@OVER_LIMIT@" "@LIMITED_STATES@" "@STATE_LIMITS@" ]
+      [ "@OVER_LIMIT@" "@LIMITED_STATES@" "@STATE_LIMITS@" "@THROUGHPUT_LOW@" "@THROUGHPUT_LOW_PERCENT@" ]
       [
         over
         (lib.concatMapStringsSep "|" (s: lib.elemAt s 1) limited)
         (lib.concatMapStringsSep ", " (s: "${lib.elemAt s 1} ${toString (limit s)} min") limited)
+        (toString throughputLow)
+        (toString (builtins.floor (throughputLow * 100)))
       ]
       (builtins.readFile ./factory.yaml);
 in
@@ -34,4 +37,12 @@ assert lib.assertMsg (
 ) "rules/factory.nix: the rendered rules still hold a placeholder (@...@)";
 {
   file = builtins.toFile "factory.yaml" rendered;
+  inherit repos throughputLow;
+  stateAlertSeconds = lib.listToAttrs (
+    map (s: lib.nameValuePair (lib.elemAt s 1) (2 * limit s * 60)) limited
+  );
+  alertNames = map lib.head (
+    lib.filter lib.isList (builtins.split "
+ +- alert: ([A-Za-z]+)" rendered)
+  );
 }
