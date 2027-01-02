@@ -512,9 +512,12 @@ in
             "off duty: deploy-black-pi requires nix-builder-window.service active right before it reaches msi-ms7758 (gate at ${toString gate}, msi at ${toString msi})"
             (gate != null && msi == gate + 1);
           assert expect
-            "off duty: msi's and black-pi's timers keep msi's weekdays, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
+            "off duty: msi's and black-pi's timers keep msi's weekdays and weekend, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
             (
-              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..16:10/15"
+              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == [
+                "Mon-Fri 09..16:10/15"
+                "Sat,Sun 12..16:10/15"
+              ]
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:02/15"
               && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:05/15"
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
