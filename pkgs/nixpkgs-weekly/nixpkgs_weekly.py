@@ -6,8 +6,8 @@ built again. Each host is evaluated in its own nix process with GC_MAXIMUM_HEAP_
 heap inside the unit's MemoryMax 7G (msi, 18 Dec: the one-process flake check OOM-killed at 186 s; per host, peaks
 lenovo 1.1G, msi 1.4G, asus 1.8G, black-pi 0.7G, and acer 3.4G, out of memory under a 3000M cap); the flake checks are
 not run here: the push checks and the scheduled gate run them.
-nixpkgs-weekly window WAKE OFF: exit 0 inside the power window from OnCalendar WAKE to OFF, else 1 (an ExecCondition
-skip): OFF elapses before WAKE does, by systemd-analyze.
+nixpkgs-weekly window WAKE... OFF: exit 0 inside the power window from OnCalendar WAKE to OFF, else 1 (an ExecCondition
+skip): OFF elapses before the first WAKE does, by systemd-analyze.
 nixpkgs-weekly pull SHA --from CACHE: the same toplevels, evaluated here, copied from the cache that built them, with a
 manifest and out-links the same way; a path this evaluation names that the cache lacks fails the pull."""
 
@@ -50,11 +50,11 @@ def next_elapse(spec: str) -> str | None:
     return m.group(1) if m else None
 
 
-def window(wake: str, off: str) -> int:
-    at_off, at_wake = next_elapse(off), next_elapse(wake)
-    if at_off is None or at_wake is None or at_off >= at_wake:
-        print(f"nixpkgs-weekly: outside the power window {wake} to {off} (next off {at_off}, next wake {at_wake}): "
-              "skipped", file=sys.stderr)
+def window(wakes: list[str], off: str) -> int:
+    at_off, at_wakes = next_elapse(off), [a for w in wakes if (a := next_elapse(w)) is not None]
+    if at_off is None or len(at_wakes) < len(wakes) or at_off >= min(at_wakes):
+        print(f"nixpkgs-weekly: outside the power window {', '.join(wakes)} to {off} (next off {at_off}, "
+              f"next wake {min(at_wakes, default=None)}): skipped", file=sys.stderr)
         return 1
     return 0
 
@@ -122,7 +122,7 @@ def main() -> int:
     c.add_argument("--flake-base", required=True)
     c.add_argument("--from", dest="cache", required=True)
     w = sub.add_parser("window")
-    w.add_argument("wake")
+    w.add_argument("wake", nargs="+")
     w.add_argument("off")
     a = p.parse_args()
     if a.cmd == "window":

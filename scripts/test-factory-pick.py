@@ -438,6 +438,14 @@ def check_modes(tmp):
     for args in [(), ("--repo", "o/r;rm")]:
         r = run(tmp, world, args=args)
         check(r.rc != 0 and not r.calls, f"--repo {args[1:] or 'missing'} is refused before any call ({r.rc})")
+    gh = lambda r: sum(c[0] == "gh" for c in r.calls)
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and gh(r) > 1 and r.err.splitlines()[-1] == f"factory-pick: {gh(r)} gh calls this pass",
+          f"a pass ends with one line naming the gh calls it made ({r.rc}, {gh(r)} calls, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"gh": ["issues?state=open"]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and gh(r) > 0 and r.err.splitlines()[-1].endswith(f"pass stopped after {gh(r)} gh calls"),
+          f"a pass stopped on a failed read names the gh calls it made, the failed one included "
+          f"({r.rc}, {gh(r)} calls, {r.err[-300:]})")
 
 
 def check_claims(tmp):
@@ -1236,6 +1244,22 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="msi-ms7758"), "window": [win, {"days": [6, 7], "wake": "11:00", "off": "21:00"}]}]
+    for what, now, last, want in [
+            ("on a Saturday at 12:00, inside its weekend window", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("on a Saturday at 11:05, still booting", "2026-12-26T11:05:00+00:00", NOW_TS + 4 * 86400 - 55 * 60, None),
+            ("on a Saturday at 21:30, after its off time", "2026-12-26T21:30:00+00:00", NOW_TS + 4 * 86400 + 570 * 60,
+             None),
+            ("on a weekday at 09:00, inside its weekday window", "2026-12-22T09:00:00+00:00", NOW_TS - 3 * 3600,
+             [("msi-ms7758-dev1", "o/r#7", "implement")])]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a slot with a weekend window {what}: "
+              f"{'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     world["herdr"]["lenovo-21CB001PMX"] = herdr()
     slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": night}]
@@ -3188,6 +3212,57 @@ def check_transitions(tmp):
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
 
 
+def check_unmatched(tmp):
+    path = tmp / "factory-unmatched.prom"
+
+    def kinds():
+        return {k: v for k, v in counted(path).items() if k.startswith("factory_unmatched_total")}
+
+    def drop(kind):
+        return f'factory_unmatched_total{{by="picker",kind="{kind}",machine="work-item"}}'
+
+    def tick(world, slots=None, args=(*APPLY, "--transitions", str(path))):
+        path.unlink(missing_ok=True)
+        return run(tmp, world, slots=[slot("dev1")] if slots is None else slots, args=args,
+                   wip=prom([("x", "1", "a"), ("x", "2", "b")]))
+
+    live = {"acer-swift": herdr(dev1="w1:p1")}
+    grammar = {"issues": {"o/r": [issue(20, 1)]}, "herdr": live, "work": {"acer-swift/dev1": 3},
+               "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: needs-decision " + "x" * 300)]}}
+    valid = {**grammar, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: blocked")]}}
+    pool = {"issues": {"o/r": [issue(20, 1, "agent:pool-bogus")]}}
+    known = {"issues": {"o/r": [issue(20, 1, "agent:pool-pause")]}}
+    dead = [claim(1, "dev1", "triage"), comment(2, "Triage: Ready"), claim(3, "dev2", "triage"),
+            comment(4, "Triage: blocked")]
+    swallowed = {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead}}
+    fine = {**swallowed, "comments": {"o/r#20": [dead[0], comment(2, "Triage: wontfix"), *dead[2:]]}}
+    for kind, bad, good, slots in [("closing_grammar", grammar, valid, None), ("unknown_pool_label", pool, known, []),
+                                   ("swallowed_failed", swallowed, fine, [slot("dev1"), slot("dev2")])]:
+        r = tick(bad, slots)
+        got = kinds()
+        check(r.rc == 0 and got.get(drop(kind)) == 1 and set(got) == {drop(k) for k in PICK.DROPS}
+              and r.err.count(f"unmatched {kind}: 1 this tick, first o/r#") == 1,
+              f"{kind} counts 1 on its input, beside a series for each other kind, and names its first example once "
+              f"({got}, {r.err[-400:]})")
+        r = tick(good, slots)
+        check(r.rc == 0 and not kinds().get(drop(kind)) and f"unmatched {kind}:" not in r.err,
+              f"{kind} counts 0 on the valid neighbour ({kinds()}, {r.err[-400:]})")
+        r = tick(bad, slots, args=("--repo", "o/r", "--transitions", str(path)))
+        check(r.rc == 0 and not path.exists() and f"unmatched {kind}: 1 this tick" in r.err,
+              f"a dry run of {kind} names it on stderr and counts nothing ({r.err[-400:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-bogus"), issue(22, 1, "agent:pool-typo")]}}, [])
+    check(r.rc == 0 and kinds().get(drop("unknown_pool_label")) == 2
+          and r.err.count("unmatched unknown_pool_label: 2 this tick, first o/r#20") == 1,
+          f"two items of one kind count 2 in one tick and name the first once ({kinds()}, {r.err[-400:]})")
+    r = tick(grammar)
+    line = next(x for x in r.err.splitlines() if "unmatched closing_grammar:" in x)
+    check(len(line.split("@5: ", 1)[1]) == 202 and "x" * 300 not in line,
+          f"the example is cut to 200 characters ({line!r})")
+    path.write_text("factory_unmatched_total{by=\"picker\",kind=\"closing_grammar\",machine=\"work-item\"} 4\n")
+    run(tmp, grammar, slots=[slot("dev1")], args=(*APPLY, "--transitions", str(path)))
+    check(kinds().get(drop("closing_grammar")) == 5, f"a second tick adds to the file's count ({kinds()})")
+
+
 LIGHT_SLOT = slot("dev1", ["light-review"])
 
 
@@ -3301,13 +3376,15 @@ def check_unit(tmp, path, github_hosts):
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
     win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
+    weekend = {"days": [6, 7], "wake": "11:00", "off": "21:00"}
     want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
-            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", [win], ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
-                             ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
+                             ("msi-ms7758", [win, weekend], ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
+          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window (weekdays, and "
+          f"Saturday and Sunday from 11:00) and on lenovo "
           f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
           f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
@@ -3414,7 +3491,7 @@ def main():
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
-                     check_transitions, check_records, check_light_review):
+                     check_transitions, check_unmatched, check_records, check_light_review):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

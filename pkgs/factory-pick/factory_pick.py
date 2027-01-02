@@ -72,6 +72,8 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
 PAUSE = "agent:pool-pause"
+POOLS = {READY, RUNNING, PARKED, HOLD, PAUSE}
+DROPS = ("closing_grammar", "unknown_pool_label", "swallowed_failed")
 HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
@@ -222,7 +224,11 @@ def log(msg: str) -> None:
     print(f"factory-pick: {msg}", file=sys.stderr)
 
 
+GH_CALLS = [0]
+
+
 def run(argv: list[str], timeout: int = 20) -> str:
+    GH_CALLS[0] += argv[0] == "gh"
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -528,15 +534,15 @@ def save_records(path: pathlib.Path, records: dict[str, list[list[Any]]]) -> Non
 
 
 def windowed(s: Step, now: datetime) -> Step | None:
-    w = s.get("window")
-    if not w:
+    if not (w := s.get("window")):
         return s
     local = now.astimezone()
-    wake, off = (int(w[k][:2]) * 60 + int(w[k][3:]) for k in ("wake", "off"))
-    left = (off - wake) % 1440 - (since := (local.hour * 60 + local.minute - wake) % 1440)
-    if (local - timedelta(minutes=since)).isoweekday() not in w["days"] or since < WAKE_MIN or left <= OFF_MIN:
-        return None
-    return {**s, "kinds": []} if left * 60 < TIMEOUT else s
+    for x in w if isinstance(w, list) else [w]:
+        wake, off = (int(x[k][:2]) * 60 + int(x[k][3:]) for k in ("wake", "off"))
+        left = (off - wake) % 1440 - (since := (local.hour * 60 + local.minute - wake) % 1440)
+        if (local - timedelta(minutes=since)).isoweekday() in x["days"] and since >= WAKE_MIN and left > OFF_MIN:
+            return {**s, "kinds": []} if left * 60 < TIMEOUT else s
+    return None
 
 
 def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
@@ -601,7 +607,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None) -> list[list[Step]]:
+         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]]) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -620,6 +626,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])
             or (locked or {}).get((s["host"], s["slot"]))}
+
+    def drop(kind: str, what: str, text: str) -> None:
+        drops.setdefault(kind, {}).setdefault(what, text)
 
     def expired(c: Claim) -> bool:
         return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
@@ -678,7 +687,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             said = closing(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             try:
                 got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
-            except Failed:
+            except Failed as e:
+                drop("swallowed_failed", f"{it.key}@{c.id}", str(e))
                 got = None
             if got is None:
                 if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
@@ -719,6 +729,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
+            if not {lb for lb in it.labels if lb.startswith(POOL)} & POOLS:
+                drop("unknown_pool_label", it.key, " ".join(sorted(it.labels)))
             return "implement" if READY in it.labels else None
         if it.key not in linked:
             return None
@@ -832,6 +844,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             bad.add(it.key)
             if c is None:
                 continue
+            drop("closing_grammar", f"{it.key}@{c.id}", str(e))
             ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
             unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
             steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
@@ -1290,15 +1303,15 @@ def stamp(path: str, rc: int, seconds: float) -> None:
 
 
 def main() -> int:
-    started = time.monotonic()
+    started, GH_CALLS[0] = time.monotonic(), 0
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
     mode.add_argument("--apply", action="store_true", help="perform them")
     p.add_argument("--repo", action="append", required=True, type=pattern(r"[\w.-]+/[\w.-]+"), help="owner/name")
     p.add_argument("--slots", required=True,
-                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off) is read from 15 min "
-                        "after wake to 30 min before off, and gets no new job in the 90 min before off")
+                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off, or a list) is read "
+                        "from 15 min after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
@@ -1351,7 +1364,7 @@ def main() -> int:
             raise Failed("no --repo could be read")
         items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        log(f"{e}; pass stopped")
+        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls")
         return 1
     hosts: dict[str, Host] = {}
     for name in names:
@@ -1409,9 +1422,16 @@ def main() -> int:
             except OSError as e:
                 log(f"{a.reviews}: records of closed PRs not pruned ({e!r})")
             dispatched = kept
+    drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured), time.monotonic()
+                            configured, drops=drops), time.monotonic()
+    for kind, seen in drops.items():
+        what, text = next(iter(seen.items()))
+        log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
+    if a.apply and drops:
+        factory_machine.unmatched("work-item", {k: len(drops.get(k, {})) for k in DROPS}, by="picker",
+                                  prom=a.transitions)
     for steps in groups:
         if a.apply and time.monotonic() - applying > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
@@ -1432,6 +1452,7 @@ def main() -> int:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions, hooks=hooks)
+    log(f"{GH_CALLS[0]} gh calls this pass")
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc
