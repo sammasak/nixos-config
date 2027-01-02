@@ -91,6 +91,28 @@ let
           end_time = until;
         }
       ];
+  fleetNight =
+    let
+      inherit (config.sam.fleet.night) start end;
+    in
+    if start > end then
+      [
+        {
+          start_time = start;
+          end_time = "24:00";
+        }
+        {
+          start_time = "00:00";
+          end_time = end;
+        }
+      ]
+    else
+      [
+        {
+          start_time = start;
+          end_time = end;
+        }
+      ];
 in
 {
   imports = [ ./server.nix ];
@@ -132,7 +154,7 @@ in
                 ''alertname =~ "NodeSystemdUnitFailed|DeployUnitStuck"''
                 ''name =~ "deploy-.+[.]service"''
               ];
-              mute_time_intervals = [ "night" ];
+              mute_time_intervals = [ "fleet-night" ];
             }
             {
               receiver = "ntfy-coordinator";
@@ -145,7 +167,7 @@ in
                 "node"
                 "sha"
               ];
-              mute_time_intervals = [ "night" ];
+              mute_time_intervals = [ "fleet-night" ];
             }
             {
               receiver = "ntfy-coordinator";
@@ -197,6 +219,15 @@ in
           {
             name = "night";
             time_intervals = [ { times = night; } ];
+          }
+          {
+            name = "fleet-night";
+            time_intervals = [
+              {
+                times = fleetNight;
+                location = config.time.timeZone;
+              }
+            ];
           }
         ];
         receivers = [

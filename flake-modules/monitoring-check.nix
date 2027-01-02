@@ -503,12 +503,16 @@ in
               }
               unitFailed=$(yq -r '.groups[].rules[] | select(.alert == "NodeSystemdUnitFailed") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/homelab.yaml})
               stuck=$(yq -r '.groups[].rules[] | select(.alert == "DeployUnitStuck") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/flake-check.yaml})
+              jq -e '[.time_intervals[] | select(.name == "fleet-night") | .time_intervals[].location] == ["Europe/Stockholm"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: fleet-night is not read in Europe/Stockholm" >&2
+                exit 1
+              }
               night() {
-                jq -e --arg t "$1" '[.time_intervals[] | select(.name == "night") | .time_intervals[].times[]
+                jq -e --arg t "$1" '[.time_intervals[] | select(.name == "fleet-night") | .time_intervals[].times[]
                   | select(.start_time <= $t and $t < .end_time)] | length > 0' "$configPath" > /dev/null
               }
-              for t in 00:00 01:00; do night $t || { echo "monitoring-alert-routes: 02:00 Stockholm ($t UTC) is not in the night interval" >&2; exit 1; }; done
-              for t in 10:00 11:00; do ! night $t || { echo "monitoring-alert-routes: 12:00 Stockholm ($t UTC) is in the night interval" >&2; exit 1; }; done
+              night 02:00 || { echo "monitoring-alert-routes: 02:00 Stockholm is not in fleet-night" >&2; exit 1; }
+              for t in 12:00 20:30; do ! night $t || { echo "monitoring-alert-routes: $t Stockholm is in fleet-night" >&2; exit 1; }; done
               held() {
                 want=$1
                 shift
@@ -516,8 +520,8 @@ in
                 leaf=$(amtool config routes test --config.file="$configPath" --tree "$@" | grep -o '{[^ ]*}  receiver:' | sed 's/  receiver:$//') || true
                 [ -n "$leaf" ] && jq -e --arg leaf "$leaf" '[.route.routes[]
                   | select("{" + (.matchers | map(sub(" (?<op>=~?) "; .op)) | join(",")) + "}" == $leaf)
-                  | select((.mute_time_intervals // []) | index("night") != null)] | length == 1' "$configPath" > /dev/null || {
-                  echo "monitoring-alert-routes: $* reaches $want at night, not held until the night interval ends" >&2
+                  | select((.mute_time_intervals // []) == ["fleet-night"])] | length == 1' "$configPath" > /dev/null || {
+                  echo "monitoring-alert-routes: $* reaches $want at night, not held until fleet-night ends" >&2
                   exit 1
                 }
               }
