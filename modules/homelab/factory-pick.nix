@@ -230,7 +230,7 @@ in
         wantedBy = [ "timers.target" ];
         unitConfig.ConditionUser = user;
         timerConfig = {
-          OnCalendar = "*:0/2";
+          OnCalendar = "*:0/5";
           RandomizedDelaySec = "20s";
         };
       };
