@@ -168,9 +168,9 @@ let
       [
         gatewayAdminUrl
         paddock.url
-        "wake ${osConfig.sam.fleet.hosts.${paddock.host}.power.wake}, off ${
-          osConfig.sam.fleet.hosts.${paddock.host}.power.off
-        }"
+        "wake ${
+          lib.concatStringsSep " and " (lib.toList osConfig.sam.fleet.hosts.${paddock.host}.power.wake)
+        }, off ${osConfig.sam.fleet.hosts.${paddock.host}.power.off}"
         "${./nix-find.py}"
         "${pkgs.writeText "pi-nix-models.json" (
           builtins.toJSON {

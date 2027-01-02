@@ -58,7 +58,7 @@ let
         id = "night";
         type = "info";
         title = "Night";
-        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${lib.concatStringsSep " and " (lib.toList model.wake)}: no answers in between.";
         dismissible = true;
         timestamp = 0;
       }
