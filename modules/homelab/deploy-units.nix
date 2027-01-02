@@ -287,6 +287,11 @@ in
             LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
           };
           script = ''
+            url=${lib.escapeShellArg fleet.pageUrl}
+            now=$(${pkgs.coreutils}/bin/date +%H:%M)
+            if [[ ! "$now" < ${fleet.night.start} ${
+              if fleet.night.start > fleet.night.end then "||" else "&&"
+            } "$now" < ${fleet.night.end} ]]; then url=${lib.escapeShellArg fleet.improvementsUrl}; fi
             ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; ${
               if windowed h then
                 "it boots it at its next wake"
@@ -294,7 +299,7 @@ in
                 "it is the deployer and never reboots itself: reboot it by hand when its sessions allow"
               else
                 "deploy-${h}-reboot reboots it, paging, once no guest runs (stop them first), no claude or pi runs and no heavy-work lock is held"
-            }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
+            }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" "$url"
           '';
         };
       }) units
@@ -360,6 +365,7 @@ in
         h: _:
         lib.nameValuePair "deploy-${h}" {
           unit = "deploy-${h}";
+          nightUrl = fleet.improvementsUrl;
           message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
         }
       ) units

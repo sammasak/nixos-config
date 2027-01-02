@@ -501,6 +501,38 @@ in
                 echo "monitoring-alert-routes: the seed without notify=coordinator did not reach the owner page" >&2
                 exit 1
               }
+              unitFailed=$(yq -r '.groups[].rules[] | select(.alert == "NodeSystemdUnitFailed") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/homelab.yaml})
+              stuck=$(yq -r '.groups[].rules[] | select(.alert == "DeployUnitStuck") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/flake-check.yaml})
+              jq -e '[.time_intervals[] | select(.name == "fleet-night") | .time_intervals[].location] == ["Europe/Stockholm"]' "$configPath" > /dev/null || {
+                echo "monitoring-alert-routes: fleet-night is not read in Europe/Stockholm" >&2
+                exit 1
+              }
+              night() {
+                jq -e --arg t "$1" '[.time_intervals[] | select(.name == "fleet-night") | .time_intervals[].times[]
+                  | select(.start_time <= $t and $t < .end_time)] | length > 0' "$configPath" > /dev/null
+              }
+              night 02:00 || { echo "monitoring-alert-routes: 02:00 Stockholm is not in fleet-night" >&2; exit 1; }
+              for t in 12:00 20:30; do ! night $t || { echo "monitoring-alert-routes: $t Stockholm is in fleet-night" >&2; exit 1; }; done
+              held() {
+                want=$1
+                shift
+                route "$want" "$@"
+                leaf=$(amtool config routes test --config.file="$configPath" --tree "$@" | grep -o '{[^ ]*}  receiver:' | sed 's/  receiver:$//') || true
+                [ -n "$leaf" ] && jq -e --arg leaf "$leaf" '[.route.routes[]
+                  | select("{" + (.matchers | map(sub(" (?<op>=~?) "; .op)) | join(",")) + "}" == $leaf)
+                  | select((.mute_time_intervals // []) == ["fleet-night"])] | length == 1' "$configPath" > /dev/null || {
+                  echo "monitoring-alert-routes: $* reaches $want at night, not held until fleet-night ends" >&2
+                  exit 1
+                }
+              }
+              held ntfy alertname=NodeSystemdUnitFailed $unitFailed node=lenovo-21CB001PMX name=deploy-acer-swift.service state=failed
+              held ntfy alertname=DeployUnitStuck $stuck node=lenovo-21CB001PMX name=deploy-lenovo.service state=activating
+              held ntfy-coordinator alertname=FactoryDeployBatchFailed $batchFailed node=black-pi sha=abc1234 reason=exit-code
+              route ntfy alertname=NodeSystemdUnitFailed $unitFailed node=acer-swift name=caddy.service state=failed
+              amtool config routes test --config.file="$configPath" --tree alertname=NodeSystemdUnitFailed $unitFailed node=acer-swift name=caddy.service | grep -F 'deploy-' > /dev/null && {
+                echo "monitoring-alert-routes: a failed unit that is not a deploy is held at night" >&2
+                exit 1
+              }
               jq -e '[.route.routes[] | select(.matchers == ["notify = \"coordinator\""])]
                 | length == 1 and .[0].group_by == ["alertname", "node", "sha"]
                 and (.[0].mute_time_intervals // []) == [] and (.[0].active_time_intervals // []) == []' "$configPath" > /dev/null || {
