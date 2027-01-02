@@ -241,7 +241,7 @@ groups:
         labels:
           severity: warning
           team: shipping
-          notify: improvements
+          notify: coordinator
         annotations:
           summary: "{{ $value }} slots on {{ $labels.host }} are stuck"
           description: "For 15 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
