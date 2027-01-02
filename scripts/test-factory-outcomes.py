@@ -204,6 +204,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
+HOLD_METRICS = {"factory_hold_items", "factory_state_unlinked_items"}
 RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds", "factory_github_rate_used"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -581,6 +582,24 @@ def check_states(fo, exe):
         4: issue((12000, "epic"), (12000, "agent:pool-hold")),
         5: issue((30, "agent:pool-ready"), (20, "agent:pool-running")),
         6: issue((90, "agent:pool-running"))}.items()}
+    held = {n: (issue(*ev), comments) for n, ev, comments in (
+        (1, ((50, "agent:pool-hold"),), ["Held: 3 claims ended with no result"]),
+        (2, ((50, "agent:pool-hold"),), ["Unparsed: acer-swift-dev1", "Hold triage: see below"]),
+        (3, ((50, "agent:pool-hold"),), ["Held: 3 claims", "Blocked-by: #12"]),
+        (4, ((50, "needs-owner"), (50, "agent:pool-hold")), ["Held: 3 claims"]),
+        (5, ((50, "agent:pool-hold"),), ["Released, see Held: above"]),
+        (6, ((50, "agent:pool-hold"),), []),
+        (7, ((50, "agent:pool-ready"),), ["Held: 3 claims"]))}
+    nodes = [{**i, "number": n, "comments": {"nodes": [{"body": b} for b in cs]}} for n, (i, cs) in held.items()]
+    buf = fo.Out()
+    fo.emit_holds(buf, "r", nodes, {n: fo.timeline(i, start, now) for n, (i, _) in held.items()})
+    got = series(buf.text())
+    want = {key("factory_hold_items", repo="r", reason=r): 0 for r in
+            ("epic", "question", "needs-owner", "blocked", "tracking", "held", "unparsed", "blocked-by", "none")}
+    want |= {key("factory_hold_items", repo="r", reason=r): n for r, n in
+             (("held", 1), ("unparsed", 1), ("blocked-by", 1), ("needs-owner", 1), ("none", 2))}
+    check(got == want, f"hold reasons: the class label first, else the newest Held:, Unparsed: or Blocked-by: line "
+          f"that starts a line, else none; every reason written, 0 included; an issue not on hold counts nowhere ({got})")
     head = "a" * 40
 
     def pr(n, issue=None, merged=None, draft=False, created=30, comments=(), on_issue=()):
@@ -1256,9 +1275,13 @@ def check_run(exe, tmp, src, shas):
     rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock")
     prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
     seen = [prows.get(key("factory_state_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
-        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))]
-    check(rp.returncode == 0 and seen == [1, 0, 0], f"through the CLI, the mergeable 9 that GitHub now calls "
-          f"CONFLICTING is one fix item since this run, none mergeable ({seen}, {rp.stderr[-300:]})")
+        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))] + [
+        prows.get(key("factory_state_unlinked_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
+        sum(v for k, v in prows.items() if k.startswith("factory_hold_items{")),
+        len([k for k in prows if k.startswith("factory_hold_items{")])]
+    check(rp.returncode == 0 and seen == [1, 0, 0, 1, 0, 0, 9], f"through the CLI, the mergeable 9 that GitHub now calls "
+          f"CONFLICTING is one fix item since this run, none mergeable; it links no issue, so it is one unlinked fix "
+          f"item; the ready issue puts nothing on hold, every hold reason written as 0 ({seen}, {rp.stderr[-300:]})")
     more = json.loads((tmp / "fx" / "paddock-issues-open.json").read_text())
     more["data"]["repository"]["issues"]["pageInfo"] = {"hasNextPage": True, "endCursor": "i1"}
     (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))
@@ -1275,7 +1298,7 @@ def check_run(exe, tmp, src, shas):
           f"a deployed merge with no Live: line and no Live-check pass is verified nowhere ({[k for k in rows if 'verified' in k]})")
     check_issues(rows)
     names = ("factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
-             "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count")
+             "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_state_unlinked_items")
     states = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
     want = {key(n, repo="skills", state=s) for n in names for s in states} | {key("factory_unattended_merges_total", repo="skills")}
     want |= {key("factory_state_dwell_seconds_bucket", le=b, repo="skills", state=s) for b in LE for s in states}
@@ -1794,7 +1817,7 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS - RATE_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS - RATE_METRICS - HOLD_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \
