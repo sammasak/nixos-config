@@ -23,6 +23,8 @@ in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         backup-metrics = import ../lib/python-check.nix { inherit lib pkgs; } "backup-metrics" {
+          python = pkgs.callPackage ../pkgs/prom-textfile/package.nix { };
+          mypyPath = ../pkgs/prom-textfile;
           scripts.backup-metrics = [
             ''"$PWD/metrics"''
             ''"$unitSpecPath"''

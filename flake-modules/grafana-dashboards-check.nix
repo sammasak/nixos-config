@@ -1092,7 +1092,9 @@ in
                 }        '') sources}
               python3 -I ${../scripts/llm-gateway-metric-names.py} ${acer-swift.pkgs.llmGateway.src} > llm-gateway.prom
               # lenovo's shipping textfile (modules/homelab/shipping-metrics.nix): the names its collector emits
-              python3 -I ${../scripts/shipping-metrics.py} --list > shipping.prom
+              ${
+                lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
+              } -I ${../scripts/shipping-metrics.py} --list > shipping.prom
               ${
                 lib.getExe (pkgs.callPackage ../pkgs/prom-textfile/package.nix { })
               } -I ${../scripts/fork-metrics.py} --list > fork.prom

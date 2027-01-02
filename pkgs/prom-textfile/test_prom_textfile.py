@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as d:
     other.rmdir()
     check("the temp file sits beside the target, not in TMPDIR, so the rename stays on one filesystem",
           [(os.path.dirname(a[0]), a[1]) for a, _ in spy.call_args_list], [(str(root), str(out))])
+    prom_textfile.write(str(root / "private"), "p\n", mode=0o600)
+    check("a given mode is the file's mode", oct((root / "private").stat().st_mode & 0o777), "0o600")
     os.chdir(root)
     prom_textfile.write("rel.prom", "r 1\n")
     check("a relative path is written beside the working directory", (root / "rel.prom").read_text(), "r 1\n")
@@ -55,5 +57,6 @@ with tempfile.TemporaryDirectory() as d:
           "raised IsADirectoryError")
     check("a failed text raises", attempt(lambda: prom_textfile.write(str(out), "\ud800")), "raised UnicodeEncodeError")
     check("the failed text left the old file", out.read_bytes(), "é 2\n".encode())
-    check("no temp file left behind", sorted(p.name for p in root.iterdir()), ["blocked.prom", "rel.prom", "x.prom"])
+    check("no temp file left behind", sorted(p.name for p in root.iterdir()),
+          ["blocked.prom", "private", "rel.prom", "x.prom"])
 sys.exit(1 if FAILED else 0)

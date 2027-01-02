@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import prom_textfile
+
 METRICS = {
     "shipping_collector_success_timestamp_seconds": "Unix time a section last collected without error.",
     "shipping_collector_authenticated": "1 when GitHub calls carried a token (private repos counted), 0 for public only.",
@@ -273,9 +275,7 @@ def prs(gh, out, owner, deploy_repo, now, cache_path):
             it["phase_facts"] = facts
         measured.append((hours, reason))
     # only the PRs still in the window: the file stays the size of a week
-    with open(f"{cache_path}.tmp", "w") as f:
-        json.dump(kept, f)
-    os.replace(f"{cache_path}.tmp", cache_path)
+    prom_textfile.write(cache_path, json.dumps(kept))
     lead = [hours for hours, _ in measured]
     for q in (0.5, 0.9):
         if lead:
@@ -644,9 +644,7 @@ def phases(gh, loki, out, merged, owner, repo, now, cache_path, hostnames):
                 by_host[n].append((entry["hosts"][n] - merged_at) / 3600)
             elif complete:
                 not_deployed[n] += 1
-    with open(f"{cache_path}.tmp", "w") as fh:
-        json.dump(kept, fh)
-    os.replace(f"{cache_path}.tmp", cache_path)
+    prom_textfile.write(cache_path, json.dumps(kept))
     for p in PHASES:
         out.add("shipping_pr_phase_prs", len(hours[p]), phase=p)
         for q in (0.5, 0.9):
@@ -741,10 +739,7 @@ def main(argv=None):
         out.add("shipping_collector_section_failed", failed.get(name, 1), section=name)
         if name in stamps:
             out.add("shipping_collector_success_timestamp_seconds", stamps[name], section=name)
-    tmp = f"{a.out}.tmp"
-    with open(tmp, "w") as f:
-        f.write(out.text())
-    os.replace(tmp, a.out)
+    prom_textfile.write(a.out, out.text())
     return 0
 
 

@@ -352,7 +352,9 @@ let
     ${pkgs.python3}/bin/python scripts/test-measurement.py docs/measurement.md metrics/targets.json
   '';
   shippingMetricsTest = gate "shipping-metrics-test" [ pkgs.python3 ] ''
-    ${pkgs.python3}/bin/python scripts/test-shipping-metrics.py
+    ${
+      lib.getExe (pkgs.callPackage ./pkgs/prom-textfile/package.nix { })
+    } scripts/test-shipping-metrics.py
   '';
   navMetricsTest = gate "nav-metrics-test" [ pkgs.python3 ] ''
     ${lib.getExe (pkgs.callPackage ./pkgs/prom-textfile/package.nix { })} scripts/test-nav-metrics.py
