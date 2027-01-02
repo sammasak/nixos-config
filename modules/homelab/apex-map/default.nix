@@ -70,7 +70,7 @@ let
   powerOf =
     h:
     if h.power != null then
-      "wakes ${daily h.power.wake}, off ${daily h.power.off}"
+      "wakes ${lib.concatMapStringsSep " and " daily (lib.toList h.power.wake)}, off ${daily h.power.off}"
       + lib.optionalString h.power.manualOff " or by hand"
     else if h.alwaysOnUntilOwnerSays != null then
       "kept on since ${h.alwaysOnUntilOwnerSays}"
@@ -115,10 +115,11 @@ let
       entry = entryOf hostName;
       planned = lib.optionalString (h.power != null) (
         let
-          wake = calendar h.power.wake;
+          wakes = map calendar (lib.toList h.power.wake);
+          each = f: concatStringsSep ";" (map f wakes);
           off = calendar h.power.off;
         in
-        ''data-wake-days="${wake.days}" data-wake="${wake.time}" data-off-days="${off.days}" data-off="${off.time}"''
+        ''data-wake-days="${each (w: w.days)}" data-wake="${each (w: w.time)}" data-off-days="${off.days}" data-off="${off.time}"''
       );
       text = concatStringsSep " " (
         [
@@ -146,8 +147,10 @@ let
       </section>
     '';
   grafana = "https://grafana.${esc domain}";
-  panel = p: ''
-    <figure class="live"><iframe src="${grafana}/d-solo/${esc p.uid}?panelId=${toString p.id}&amp;from=now-6h&amp;to=now&amp;refresh=1m" title="${esc p.title}" loading="lazy"></iframe><figcaption><a href="${grafana}/d/${esc p.uid}?viewPanel=${toString p.id}">${esc p.title}</a>, live from Grafana</figcaption></figure>
+  panel = i: p: ''
+    <figure class="live"><iframe ${
+      if i == 0 then "src" else "data-src"
+    }="${grafana}/d-solo/${esc p.uid}?panelId=${toString p.id}&amp;from=now-6h&amp;to=now&amp;refresh=1m" title="${esc p.title}" loading="lazy"></iframe><figcaption><a href="${grafana}/d/${esc p.uid}?viewPanel=${toString p.id}">${esc p.title}</a>, live from Grafana</figcaption></figure>
   '';
   index = pkgs.writeText "index.html" ''
     <!doctype html>
@@ -173,7 +176,7 @@ let
     ) dashboards}
     </ul></nav>
     <section class="panels">
-    ${concatMapStrings panel live}
+    ${lib.concatStrings (lib.imap0 panel live)}
     </section>
     <main>
     ${lib.concatStrings (lib.mapAttrsToList hostCard hosts)}

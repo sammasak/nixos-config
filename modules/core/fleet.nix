@@ -74,6 +74,7 @@ let
   hosts = {
     lenovo-21CB001PMX = {
       address = "192.168.10.154";
+      slots = true;
       storeCacheKey = "lenovo-21CB001PMX-store-1:Ifjt/zTBnDw6GFhAw6w6L0JGWHblrWr4V7L/BfphwPU=";
       quiet = {
         driver = "intel_pstate";
@@ -97,8 +98,11 @@ let
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
-        wake = "Mon-Fri ${night.end}";
-        off = "Mon-Fri ${night.start}";
+        wake = [
+          "Mon-Fri ${night.end}"
+          "Sat,Sun 11:00"
+        ];
+        off = "*-*-* ${night.start}";
       };
     };
     asus-b460m = {
@@ -202,8 +206,8 @@ in
                           description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
-                          type = types.str;
-                          description = "When the waker sends the packet, as a systemd OnCalendar expression.";
+                          type = types.either types.str (types.listOf types.str);
+                          description = "When the waker sends the packet, as systemd OnCalendar expressions of `<days> HH:MM`, each its own days; off follows on each.";
                         };
                         off = mkOption {
                           type = types.str;
@@ -337,6 +341,11 @@ in
         builder = mkOption {
           type = hostName fleet.config;
           description = "networking.hostName of the host the always-on store caches (no sleeps, a storeCacheKey) send their x86_64-linux and aarch64-linux builds to over ssh-ng as nix-builder (modules/core/remote-builds.nix); while it is off they build locally.";
+        };
+        builderHelper = mkOption {
+          type = types.nullOr (hostName fleet.config);
+          default = null;
+          description = "networking.hostName of the host sam.fleet.builder itself sends its x86_64-linux builds to over ssh-ng as nix-builder, as many at once as the helper's nix-daemon MemoryMax holds at 5G a job (modules/core/remote-builds.nix), inside the helper's power window while it answers; otherwise the builder builds them itself. null: none.";
         };
         zone = mkOption {
           type = types.strMatching "[a-z0-9-]+([.][a-z0-9-]+)+";
@@ -556,6 +565,7 @@ in
     lanCidr = "192.168.10.0/24";
     deployer = "lenovo-21CB001PMX";
     builder = "msi-ms7758";
+    builderHelper = "asus-b460m";
     inherit ntfy;
     listeners = {
       inherit loki;
@@ -602,6 +612,11 @@ in
         host = "acer-swift";
         port = 12346;
         from = [ "black-pi" ];
+      };
+      assistant-notes = {
+        host = "lenovo-21CB001PMX";
+        port = 8098;
+        from = [ "acer-swift" ];
       };
       # Paddock (modules/homelab/paddock.nix) serves with no key: acer's gateway and black-pi's Prometheus are its callers
       paddock-asus = {

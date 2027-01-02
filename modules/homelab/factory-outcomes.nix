@@ -42,6 +42,7 @@ in
 
   systemd.services.factory-outcomes = {
     description = "The dark factory's PR, review, merge, deploy and live outcomes from GitHub and the deploy records, for node-exporter";
+    restartIfChanged = false;
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
     path = [
@@ -91,7 +92,7 @@ in
       StateDirectory = "factory-outcomes";
       StateDirectoryMode = "0755";
       TimeoutStartSec = 240;
-      MemoryMax = "128M";
+      MemoryMax = "224M";
       MemorySwapMax = 0;
       Nice = 10;
       CPUWeight = 800;

@@ -44,10 +44,22 @@ let
     )
   );
   voice = "en_US-ljspeech-medium";
+  tts = {
+    engine = "openai";
+    openai.api_base_url = "http://127.0.0.1:${toString port}/v1";
+    model = "piper";
+    inherit voice;
+    split_on = "punctuation";
+  };
   pinned = {
     AUDIO_TTS_OPENAI_API_KEY = "";
-    USER_PERMISSIONS_CHAT_TTS = "False";
   };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      settings.audio = { inherit tts; };
+      secretFiles = { };
+    }).environment;
   env = config.systemd.services.assistant.environment;
 in
 {
@@ -61,13 +73,7 @@ in
   config = lib.mkIf cfg.enable {
     homelab.assistant = {
       backendPorts = [ port ];
-      settings.audio.tts = {
-        engine = "openai";
-        openai.api_base_url = "http://127.0.0.1:${toString port}/v1";
-        model = "piper";
-        inherit voice;
-        split_on = "punctuation";
-      };
+      settings.audio = { inherit tts; };
     };
 
     sam.memory.expendable."assistant-speech.slice" =
@@ -136,9 +142,9 @@ in
 
     assertions = [
       {
-        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        assertion = lib.all (n: env.${n} or null == expected.${n}) (lib.attrNames expected);
         message = "modules/homelab/assistant-speech.nix: assistant.service's environment overrides a pinned Open WebUI setting: ${
-          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+          toString (lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected))
         }; speech comes from assistant-speech.service on loopback, with an empty key.";
       }
     ];

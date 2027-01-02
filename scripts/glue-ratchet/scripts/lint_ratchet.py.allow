@@ -1,1 +1,2 @@
 python	233	#2384	the argparse CLI that refuses an unknown option and an untracked FILE (#2384); retire with the glue ratchet
+python	+7	#2435	the assertion-filter and hasInfix categories (#2435)

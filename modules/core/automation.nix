@@ -20,11 +20,12 @@ let
   parse =
     edge: shape: regex:
     let
-      m = builtins.match regex window.${edge};
+      spec = lib.head (lib.toList window.${edge});
+      m = builtins.match regex spec;
       n = lib.length m;
     in
     if m == null then
-      throw "modules/core/automation.nix: sam.fleet.hosts.${host}.power.${edge} is \"${window.${edge}}\"; the GC and optimise slots read it as ${shape}."
+      throw "modules/core/automation.nix: sam.fleet.hosts.${host}.power.${edge} is \"${spec}\"; the GC and optimise slots read it as ${shape}."
     else
       {
         days = lib.head m;

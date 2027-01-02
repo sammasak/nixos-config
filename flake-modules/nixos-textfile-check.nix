@@ -6,12 +6,17 @@
     { pkgs, system, ... }:
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
-        nixos-textfile = pkgs.runCommand "nixos-textfile-test" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          python3 -I ${../scripts/test-nixos-textfile.py} ${
-            lib.getExe (pkgs.callPackage ../pkgs/nixos-textfile/package.nix { })
-          } ${../scripts/fixtures/nixos-textfile-parity.json}
-          touch $out
-        '';
+        nixos-textfile =
+          pkgs.runCommand "nixos-textfile-test"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 -I ${../scripts/test-nixos-textfile.py} ${
+                lib.getExe (pkgs.callPackage ../pkgs/nixos-textfile/package.nix { })
+              } ${../scripts/fixtures/nixos-textfile-parity.json}
+              touch $out
+            '';
       };
     };
 }

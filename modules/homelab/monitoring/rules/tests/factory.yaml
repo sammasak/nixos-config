@@ -323,7 +323,7 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '1x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -336,16 +336,16 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
-              summary: "1 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 0 merged PR(s) awaiting a live reading; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
-              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              summary: "1 picker slots that take an implement job are free while an issue is labelled ready"
+              description: "For 15 min a picker slot that takes an implement job (not asus's light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 0 merged PR(s) awaiting a live reading; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
+              query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '2x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -363,16 +363,16 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, team: shipping, notify: improvements}
             exp_annotations:
-              summary: "2 picker slots are free while an issue is labelled ready"
-              description: "For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 2 merged PR(s) awaiting a live reading, black-pi 2, lenovo 1; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
-              query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+              summary: "2 picker slots that take an implement job are free while an issue is labelled ready"
+              description: "For 15 min a picker slot that takes an implement job (not asus's light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: 2 merged PR(s) awaiting a live reading, black-pi 2, lenovo 1; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo."
+              query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '0x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '1x20'
@@ -383,7 +383,22 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",state="free"}'
+      - series: 'factory_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="asus-b460m",state="free"}'
+        values: '1x20'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="light-review"}'
+        values: '1x20'
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
+        values: '0x20'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryReadyUnclaimed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_free_slots{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",kind="implement"}'
         values: '1x20'
       - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
         values: '0x20'
@@ -779,12 +794,50 @@ tests:
         eval_time: 30h
         exp_samples:
           - labels: 'factory:merge_to_live_seconds:p50_24h'
-            value: 7200
+            value: 3600
       - expr: factory:output_tokens_per_delivery:p50_24h
         eval_time: 30h
         exp_samples:
           - labels: 'factory:output_tokens_per_delivery:p50_24h'
             value: 500
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441"}'
+        values: '358211x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="lenovo-21CB001PMX"}'
+        values: '359401x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="black-pi"}'
+        values: '359401x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2441",host="acer-swift"}'
+        values: '387126x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2521"}'
+        values: '427230x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2521",host="lenovo-21CB001PMX"}'
+        values: '427867x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464"}'
+        values: '365123x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="acer-swift"}'
+        values: '365428x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="lenovo-21CB001PMX"}'
+        values: '365764x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2464",host="black-pi"}'
+        values: '365764x120'
+      - series: 'factory_pr_merged_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2290"}'
+        values: '3000x120'
+      - series: 'factory_pr_verified_live_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",task="none",harness="claude",model="claude-opus-5-5",pr="2290",host="lenovo-21CB001PMX"}'
+        values: '359401x120'
+    promql_expr_test:
+      - expr: factory:merge_to_live_seconds:p50_24h
+        eval_time: 5d
+        exp_samples:
+          - labels: 'factory:merge_to_live_seconds:p50_24h'
+            value: 637
+      - expr: factory:merge_to_live_seconds:p90_24h
+        eval_time: 5d
+        exp_samples:
+          - labels: 'factory:merge_to_live_seconds:p90_24h'
+            value: 1079.4
 
   - interval: 1m
     input_series:
@@ -986,11 +1039,11 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+      - series: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
         values: '1700+60x20'
-      - series: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
+      - series: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills"}'
         values: '1800x20'
-      - series: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman"}'
+      - series: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman"}'
         values: '0x20'
     alert_rule_test:
       - eval_time: 6m
@@ -1002,8 +1055,8 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config}
             exp_annotations:
               summary: "nixos-config has a pool branch with commits and no PR for 35m 20s"
-              description: "For 5 min a nixos-config branch under pool/ has held commits main lacks with no pull request, its head commit 35m 20s old: a worker pushed and opened no PR (one with no gh sat 5 h), so no review or merge can follow. Open the PR from the branch (the coordinator, until the outbox relay of #2091 lands): gh pr create --head <branch> with Closes #N of the issue the branch names."
-              query: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter"} or factory_pool_branches_without_pr{job="node-exporter"}'
+              description: "For 5 min a nixos-config branch under pool/ has held commits main lacks with no pull request, its head commit 35m 20s old (branches 14 days old or more are not counted): a worker pushed and opened no PR (one with no gh sat 5 h), so no review or merge can follow. Open the PR from the branch (the coordinator, until the outbox relay of #2091 lands): gh pr create --head <branch> with Closes #N of the issue the branch names."
+              query: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter"} or factory_pool_branches_without_pr{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorybranchwithoutpr"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map?var-repo=nixos-config"
               next_action: "Coordinator: open the pull request from the pool branch with gh pr create --head <branch> and Closes #N of the issue the branch names."
@@ -1013,8 +1066,8 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, repo: nixos-config}
             exp_annotations:
               summary: "nixos-config has a pool branch with commits and no PR for 36m 20s"
-              description: "For 5 min a nixos-config branch under pool/ has held commits main lacks with no pull request, its head commit 36m 20s old: a worker pushed and opened no PR (one with no gh sat 5 h), so no review or merge can follow. Open the PR from the branch (the coordinator, until the outbox relay of #2091 lands): gh pr create --head <branch> with Closes #N of the issue the branch names."
-              query: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter"} or factory_pool_branches_without_pr{job="node-exporter"}'
+              description: "For 5 min a nixos-config branch under pool/ has held commits main lacks with no pull request, its head commit 36m 20s old (branches 14 days old or more are not counted): a worker pushed and opened no PR (one with no gh sat 5 h), so no review or merge can follow. Open the PR from the branch (the coordinator, until the outbox relay of #2091 lands): gh pr create --head <branch> with Closes #N of the issue the branch names."
+              query: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter"} or factory_pool_branches_without_pr{job="node-exporter"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorybranchwithoutpr"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map?var-repo=nixos-config"
               next_action: "Coordinator: open the pull request from the pool branch with gh pr create --head <branch> and Closes #N of the issue the branch names."
@@ -1022,7 +1075,11 @@ tests:
   - interval: 1m
     input_series:
       - series: 'factory_pool_branches_without_pr{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
-        values: '1x20'
+        values: '88x20'
+      - series: 'factory_pool_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '5000000+60x20'
+      - series: 'factory_pool_recent_branch_without_pr_oldest_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '0x20'
     alert_rule_test:
       - eval_time: 15m
         alertname: FactoryBranchWithoutPr
@@ -1413,6 +1470,52 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1"}'
+        values: '0x10 1x20'
+      - series: 'factory_slot_item_mismatch_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1",launched="nixos-config#2287",closed="nixos-config#2290",start="2026-12-27T10:00:00Z"}'
+        values: '_x10 1x20'
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev2"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactorySlotItemMismatch
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: FactorySlotItemMismatch
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, slot: dev1, launched: "nixos-config#2287", closed: "nixos-config#2290", start: "2026-12-27T10:00:00Z"}
+            exp_annotations:
+              summary: "Slot dev1 on acer-swift closed another item than it launched"
+              description: "In 24 h the cycle of slot dev1 on acer-swift that started at 2026-12-27T10:00:00Z was launched for nixos-config#2287 and closed on nixos-config#2290: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+              query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
+
+  - interval: 1h
+    input_series:
+      - series: 'factory_slot_item_mismatch_total{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1"}'
+        values: '0 1x30'
+      - series: 'factory_slot_item_mismatch_info{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",host="acer-swift",slot="dev1",launched="nixos-config#2287",closed="nixos-config#2290",start="2026-12-27T10:00:00Z"}'
+        values: '_ 1x30'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: FactorySlotItemMismatch
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, slot: dev1, launched: "nixos-config#2287", closed: "nixos-config#2290", start: "2026-12-27T10:00:00Z"}
+            exp_annotations:
+              summary: "Slot dev1 on acer-swift closed another item than it launched"
+              description: "In 24 h the cycle of slot dev1 on acer-swift that started at 2026-12-27T10:00:00Z was launched for nixos-config#2287 and closed on nixos-config#2290: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+              query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
+      - eval_time: 26h
+        alertname: FactorySlotItemMismatch
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="host"}'
         values: '900+60x20'
       - series: 'worker_heavy_lock_wait_seconds{job="node-exporter",instance="192.168.10.110:9100",node="acer-swift",waiter="dev1"}'
@@ -1431,7 +1534,7 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
             exp_annotations:
               summary: "A heavy-lock waiter on acer-swift has waited 21m 40s"
-              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              description: "For 5 min a process on acer-swift has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock), dev1 21m 40s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
               query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
@@ -1442,8 +1545,445 @@ tests:
           - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: acer-swift}
             exp_annotations:
               summary: "A heavy-lock waiter on acer-swift has waited 25m 0s"
-              description: "For 5 min a process on acer-swift has waited over 20 min for /run/work-locks/heavy-work.lock, dev1 21m 40s, host 25m 0s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
+              description: "For 5 min a process on acer-swift has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock), dev1 21m 40s, host 25m 0s: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder."
               query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="acer-swift"} or worker_heavy_lock_held{job="node-exporter",node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: run lslocks on that host for the holder, then move a waiting review's check to another host or stop a build that can wait."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '1x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '2x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '1x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: FactoryQueueEmpty
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: owner}
+            exp_annotations:
+              summary: "The factory has no work left: 0 ready, 0 running, 0 open PRs. 4 issues are on hold."
+              description: "For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. 4 issues are on hold. File or release work to restart the factory."
+              query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '2x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x24 stale 0x35'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FactoryQueueEmpty
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: owner}
+            exp_annotations:
+              summary: "The factory has no work left: 0 ready, 0 running, 0 open PRs. 0 issues are on hold."
+              description: "For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. 0 issues are on hold. File or release work to restart the factory."
+              query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
+      - eval_time: 26m
+        alertname: FactoryQueueEmpty
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: owner}
+            exp_annotations:
+              summary: "The factory has no work left: 0 ready, 0 running, 0 open PRs. 0 issues are on hold."
+              description: "For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. 0 issues are on hold. File or release work to restart the factory."
+              query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping, notify: owner}
+            exp_annotations:
+              summary: "The factory has no work left: 0 ready, 0 running, 0 open PRs. 0 issues are on hold."
+              description: "For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. 0 issues are on hold. File or release work to restart the factory."
+              query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x5 1x55'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x5 1x55'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x5 1x55'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x5 1x55'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="herman",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="mergeable"}'
+        values: '0x5 1x55'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config",state="hold"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="ready"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="running"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="review"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="fix"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="mergeable"}'
+        values: '0x60'
+      - series: 'factory_state_items{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="skills",state="hold"}'
+        values: '0x60'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: FactoryQueueEmpty
+        exp_alerts: []

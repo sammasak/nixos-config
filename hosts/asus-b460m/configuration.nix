@@ -84,6 +84,7 @@ in
   imports = [
     ./hardware-configuration.nix
     ../../modules/hardware/windows-dual-boot.nix
+    ../../modules/homelab/fleet-status.nix
     ../../modules/homelab/journal-collector.nix
     ../../modules/homelab/artex-scope.nix
     ../../modules/homelab/artex-eligible.nix
@@ -114,6 +115,9 @@ in
   services.devEnvironments = {
     prefix = "asus";
     pool.memory = if config.homelab.paddock.enable then "4G" else "20G";
+    instances = lib.genAttrs (map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots)) (_: {
+      memory.max = if config.homelab.paddock.enable then "2G" else "16G";
+    });
     hostEgress = [ "anthropic" ];
     # Agent work goes to acer and msi first: this host carries Paddock and the heavier loads.
   };

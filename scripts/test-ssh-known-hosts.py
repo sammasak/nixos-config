@@ -421,7 +421,7 @@ WINDOW = re.compile(r"\b((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:[-–](?:Mon|Tue|Wed|
 
 def power_window(power):
     """The doc phrase for a sam.fleet power window, from its wake and off OnCalendar values ("Mon-Fri 08:30")."""
-    days, wake = power["wake"].rsplit(" ", 1)
+    days, wake = (power["wake"] if isinstance(power["wake"], str) else power["wake"][0]).rsplit(" ", 1)
     return f"{days} ~{wake}-{power['off'].rsplit(' ', 1)[1]}"
 
 
@@ -464,8 +464,8 @@ def sops_rules(text):
     return rules, repeated
 
 
-def secrets_table_drift(sops_text, claude_text, hosts):
-    """Rows of CLAUDE.md's secrets table that .sops.yaml does not bear out, and rules it leaves out. Recipients by name:
+def secrets_table_drift(sops_text, doc_text, hosts):
+    """Rows of docs/ssh-host-keys.md's secrets table that .sops.yaml does not bear out, and rules it leaves out. Recipients by name:
     a host by its key (SOPS_RECIPIENTS), the key every rule lists as Personal, any other key by its .sops.yaml comment
     ("naked-pi")."""
     rules, repeated = sops_rules(sops_text)
@@ -482,7 +482,7 @@ def secrets_table_drift(sops_text, claude_text, hosts):
         full = [h for h in hosts if h == word or h.startswith(word + "-")]
         return full[0] if len(full) == 1 else word
 
-    table = re.search(r"\| Path pattern \| Recipients \|.*?\n\n", claude_text, re.DOTALL)
+    table = re.search(r"\| Path pattern \| Recipients \|.*?\n\n", doc_text, re.DOTALL)
     doc, twice = {}, []
     for row in re.findall(r"^\| `([^`]+)` \| ([^|]+) \|", table[0] if table else "", re.M):
         if row[0] in doc:
@@ -651,7 +651,7 @@ def main():
     check(unpin not in F["lenovo"] and uncache not in F["lenovo"], "lenovo fails neither fleet-list assertion")
     check(unpin in F["unpinned"], f"seeded: lenovo without asus-b460m's pin fails the deploy-node assertion ({F['unpinned']})")
     check(uncache in F["uncached"], f"seeded: black-pi serving a store cache with no key listed fails ({F['uncached']})")
-    # the docs' power windows and the CLAUDE.md secrets table, against sam.fleet and secrets/.sops.yaml
+    # the docs' power windows and the docs/ssh-host-keys.md secrets table, against sam.fleet and secrets/.sops.yaml
     docs = {str(p.relative_to(ROOT)): p.read_text() for p in [ROOT / "CLAUDE.md", ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]}
     drift = window_drift(docs, P["fleet"])
     check(drift == [] and any(v.get("power") for v in P["fleet"].values()),
@@ -660,22 +660,22 @@ def main():
     check(any("msi-ms7758's window is Mon-Fri ~08:30-21:00, not Mon-Fri ~09:00-21:00" in d for d in window_drift(seeded, P["fleet"])),
           "seeded: a doc giving msi a 09:00 wake fails")
     sops = (ROOT / "secrets/.sops.yaml").read_text()
-    drift = secrets_table_drift(sops, docs["CLAUDE.md"], SOPS_RECIPIENTS)
-    check(drift == [], f"CLAUDE.md's secrets table is secrets/.sops.yaml's rules and recipients: {drift}")
-    cut = docs["CLAUDE.md"].replace("acer-swift, black-pi, naked-pi (msi is wired)", "acer-swift, naked-pi (msi is wired)")
+    drift = secrets_table_drift(sops, docs["docs/ssh-host-keys.md"], SOPS_RECIPIENTS)
+    check(drift == [], f"docs/ssh-host-keys.md's secrets table is secrets/.sops.yaml's rules and recipients: {drift}")
+    cut = docs["docs/ssh-host-keys.md"].replace("acer-swift, black-pi, naked-pi (msi is wired)", "acer-swift, naked-pi (msi is wired)")
     check(any("homelab/wifi.yaml" in d and "black-pi" in d for d in secrets_table_drift(sops, cut, SOPS_RECIPIENTS)),
           "seeded: a table row leaving out a recipient .sops.yaml lists fails")
     extra = sops.replace("  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n",
                          "  - path_regex: homelab/llm-gateway\\.yaml$\n    key_groups:\n      - age:\n"
                          f"          - {SOPS_RECIPIENTS['msi-ms7758']}  # msi-ms7758\n")
-    check(extra != sops and any("homelab/llm-gateway.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
+    check(extra != sops and any("homelab/llm-gateway.yaml" in d and "msi-ms7758" in d for d in secrets_table_drift(extra, docs["docs/ssh-host-keys.md"], SOPS_RECIPIENTS)),
           "seeded: a .sops.yaml rule with a recipient the table does not name fails")
-    row = re.search(r"^\| `homelab/grafana.yaml` .*$", docs["CLAUDE.md"], re.M)[0]
-    stale = docs["CLAUDE.md"].replace(row, row.replace("black-pi", "msi-ms7758") + "\n" + row)
+    row = re.search(r"^\| `homelab/grafana.yaml` .*$", docs["docs/ssh-host-keys.md"], re.M)[0]
+    stale = docs["docs/ssh-host-keys.md"].replace(row, row.replace("black-pi", "msi-ms7758") + "\n" + row)
     check(any("homelab/grafana.yaml has two rows" in d for d in secrets_table_drift(sops, stale, SOPS_RECIPIENTS)),
           "seeded: a stale second row for the same path fails, not read past")
     again = sops + "  - path_regex: homelab/grafana\\.yaml$\n    key_groups:\n      - age:\n          - age1x\n"
-    check(any("listed again" in d for d in secrets_table_drift(again, docs["CLAUDE.md"], SOPS_RECIPIENTS)),
+    check(any("listed again" in d for d in secrets_table_drift(again, docs["docs/ssh-host-keys.md"], SOPS_RECIPIENTS)),
           "seeded: a path_regex listed twice in .sops.yaml fails (sops reads only the first)")
     check(any("not Mon-Fri ~09:00-21:00" in d for d in window_drift({"docs/x.md": "msi: Mon–Fri ~9:00–21:00\n"}, P["fleet"])),
           "seeded: a window with en dashes and a one-digit hour is read, and its drift found")

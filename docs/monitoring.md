@@ -131,7 +131,8 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
 - The limits page (#2100), `modules/homelab/monitoring/dashboards/factory-limits.nix`, answers what limits the factory now and why: the
   fullest measured limit, tokens and cost, each host's memory, pressure, heavy lock and slots, and each work item
   state against its limit with the likeliest reason it waits. It takes the state limits from the map's own queries, so
-  the two cannot disagree. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
+  the two cannot disagree. The Claude plan's five-hour and weekly use comes from lenovo's status line through
+  `scripts/usage-reset-pages.py`. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
 - The blind reviewer's score (#2057) is a metric: each review is one `dashboard_review:score` recording rule in
   `modules/homelab/monitoring/rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
   only when every data source answered in the render. Add a rule after each review; "Start here" draws them as one
@@ -146,6 +147,13 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   `Session:` lines' whole session up to the merge, so they are per session: exact for a slot that runs one session per
   issue, while a long-lived pane that did several jobs in one session gives each PR naming it the whole session
   (skills#278 reads 207.88 USD).
+  Per task (#2497): each picker job, from its `Slot: <host>-<worker>` / `Job: <role>` claim to that slot's `Freed:`,
+  `Timeout:` or signed `Done:` (else the PR's end), is summed from the slot's own api_request events (`host_name`
+  and `worker`) into `factory_task_tokens` and `factory_task_cost_usd` by role, model, harness and slot, with
+  `outcome` merged or closed and `factory_task_rounds` per PR; a merged PR with jobs takes its `factory_pr_*` from
+  their sum, and every merged PR writes `factory_pr_tokens_unknown`, so its mean is the unknown share.
+  `factory_role_tokens_24h` and `factory_role_cost_usd_24h` price the last 24 h of every session as coordinator
+  (`worker=coordinator`), pane (no worker) or slot.
 - Work (`work.json`, #1226): what is queued, what shipped and what is live, from exporters only (no model call).
   Rows planned in #1226 and not built yet: usage, lanes, goals. Series per row:
   - Queue: `shipping_queue_issue_age_days{repo,issue,label}`.
@@ -168,7 +176,9 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
     FactoryPrReadyToMerge (merge), FactoryNotLiveOnHost and the picker's rule 7 gate (live), FactoryNoDelivery
     (deliveries), #1944 roadmap 7 (tokens), the #1815 dashboard row (all).
     Deliveries, merge to live and tokens per delivery count nixos-config PRs only (the verified-live time exists for
-    the deploy repository alone); a window with no exit or no PR records NaN or no series.
+    the deploy repository alone); a window with no exit or no PR records NaN or no series. Merge to live takes the PRs
+    merged in the 24 h and each one's first verified host (#2540: a later batch's pass stamps older merges and other
+    hosts days on), and the unattended ratio counts only picker merges.
 - Loki's ruler (`homelab.loki.ruler`) evaluates the LogQL rules in `modules/homelab/loki-rules/fake/`: it
   remote-writes recordings to Prometheus and sends alerts to Alertmanager, both on black-pi over lo. Prometheus's
   rule view does not list them; Loki's `/prometheus/api/v1/rules` does. The `loki-ruler-black-pi` check runs them.

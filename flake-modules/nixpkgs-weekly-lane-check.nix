@@ -73,7 +73,7 @@ in
               ) inputs
               && app.serviceConfig.ExecStart == "${unit.ExecStart} --inputs ${lib.concatStringsSep " " inputs}"
               && lib.length app.serviceConfig.ExecCondition == 3
-              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 08:30' 'Mon-Fri 12:00'" (
+              && lib.hasSuffix "/bin/nixpkgs-weekly window 'Mon-Fri 08:30' 'Sat,Sun 11:00' '*-*-* 12:00'" (
                 lib.head app.serviceConfig.ExecCondition
               )
               && lib.tail app.serviceConfig.ExecCondition == unit.ExecCondition

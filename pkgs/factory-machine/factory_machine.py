@@ -5,8 +5,9 @@ import difflib
 import json
 import os
 import re
+import subprocess
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -20,6 +21,7 @@ AUTHOR = "sammasak"
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 BOUND = re.compile(r"[1-9][0-9]*[mx]")
 SIZE = re.compile(r"size:[a-z]+")
+CLAIM = re.compile(r"Slot: ([a-z0-9][a-z0-9-]*)-([a-z][a-z0-9]*)\nJob: (triage|implement|review|fix)")
 LISTS = ("states", "stages", "sizes", "aliases", "rows")
 EVENTS = ("| State | Event | Guard | Next | Owner | Bound |", "| --- | --- | --- | --- | --- | --- |")
 STAGED = ("**Stages.** From `stages` in pkgs/factory-machine/table.json (docs/adr/0104-staged-review.md). An "
@@ -196,7 +198,8 @@ VALUE = r'"(?:[^"\\\n]|\\.)*"'
 SERIES = re.compile(rf"(factory_transition_total\{{by={VALUE},event={VALUE},from={VALUE},machine={VALUE},to={VALUE}\}}"
                     rf"|factory_unmatched_total\{{by={VALUE},kind={VALUE},machine={VALUE}\}}) ([0-9]{{1,19}})")
 HEADERS = {"factory_transition_total": "Factory transitions by machine, from and to state, event and deciding program",
-           "factory_unmatched_total": "Factory events that fit no row of the transition table, by machine and program"}
+           "factory_unmatched_total": "Factory events that fit no transition row and input a program dropped, "
+                                      "by machine and program"}
 
 
 def series(name: str, labels: dict[str, str]) -> str:
@@ -205,28 +208,61 @@ def series(name: str, labels: dict[str, str]) -> str:
     return f"{name}{{{','.join(quoted)}}}"
 
 
+def instance(unit: str, item: str) -> str:
+    if not unit.endswith("@.service"):
+        return unit
+    escaped = "".join(c if c.isascii() and (c.isalnum() or c in ":_" or (c == "." and i)) else "-" if c == "/"
+                      else "".join(f"\\x{b:02x}" for b in c.encode()) for i, c in enumerate(item))
+    return unit.removesuffix(".service") + escaped + ".service"
+
+
 def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, item: str, slot: str = "",
-         by: str, prom: Path | None = None, table: Table = TABLE) -> str:
+         by: str, prom: Path | None = None, table: Table = TABLE, hooks: Collection[Mapping[str, str]] = ()) -> str:
     nxt, (effect,) = step(machine, state, event, holds, table)
     at = f" slot={slot}" if slot else ""
     print(f"factory-transition machine={machine} from={state} to={nxt} event={event} item={item}{at} by={by} "
           f"result={effect.kind}", file=sys.stderr)
-    if prom is None:
-        return nxt
+    for hook in hooks if effect.kind == "transition" else ():
+        if (hook.get("machine"), hook.get("from"), hook.get("to")) != (machine, state, nxt):
+            continue
+        unit = instance(hook.get("unit", ""), item)
+        try:
+            done = subprocess.run(["systemctl", "--user", "start", "--no-block", unit], capture_output=True, text=True,
+                                  timeout=10, check=False)
+            why = f"exit {done.returncode}: {done.stderr.strip()[-200:]}" if done.returncode else ""
+        except (OSError, subprocess.SubprocessError) as e:
+            why = repr(e)
+        if why:
+            print(f"factory-hook: {unit} for {item}: {why}, not started", file=sys.stderr)
+    if prom is not None:
+        key = series("factory_transition_total", {"by": by, "event": event, "from": state, "machine": machine,
+                                                  "to": nxt}) if effect.kind == "transition" else series(
+            "factory_unmatched_total", {"by": by, "kind": event, "machine": machine})
+        count(prom, by, [], [key], table)
+    return nxt
+
+
+def unmatched(machine: str, kinds: dict[str, int], *, by: str, prom: Path | None, table: Table = TABLE) -> None:
+    if prom is not None:
+        keys = {k: series("factory_unmatched_total", {"by": by, "kind": k, "machine": machine}) for k in kinds}
+        count(prom, by, list(keys.values()), [keys[k] for k, n in kinds.items() for _ in range(n)], table)
+
+
+def count(prom: Path, by: str, seed: list[str], hits: list[str], table: Table = TABLE) -> None:
     try:
         try:
             old = prom.read_bytes().decode(errors="replace")
         except FileNotFoundError:
             old = ""
         counts = {m.group(1): int(m.group(2)) for line in old.splitlines() if (m := SERIES.fullmatch(line))}
-        moved = {"by": by, "event": event, "from": state, "machine": machine, "to": nxt}
         for r in table.rows:
             if r.owner == by:
                 counts.setdefault(series("factory_transition_total", {
-                    **moved, "event": r.event, "from": r.state, "machine": r.machine, "to": r.next}), 0)
-        key = series("factory_transition_total", moved) if effect.kind == "transition" else series(
-            "factory_unmatched_total", {"by": by, "kind": event, "machine": machine})
-        counts[key] = counts.get(key, 0) + 1
+                    "by": by, "event": r.event, "from": r.state, "machine": r.machine, "to": r.next}), 0)
+        for key in seed:
+            counts.setdefault(key, 0)
+        for key in hits:
+            counts[key] = counts.get(key, 0) + 1
         out = "".join(f"# HELP {name} {text}\n# TYPE {name} counter\n" + "".join(
             f"{k} {v}\n" for k, v in sorted(counts.items()) if k.startswith(name + "{"))
             for name, text in HEADERS.items())
@@ -235,7 +271,6 @@ def fire(machine: str, state: str, event: str, holds: Collection[str] = (), *, i
         os.replace(tmp, prom)
     except (OSError, ValueError) as e:
         print(f"factory-transition: {prom}: {e}, not counted", file=sys.stderr)
-    return nxt
 
 
 def render(doc: str, table: Table = TABLE) -> str:

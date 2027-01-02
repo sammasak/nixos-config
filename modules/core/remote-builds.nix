@@ -5,27 +5,49 @@
   ...
 }:
 let
-  inherit (config.sam.fleet) hosts builder;
+  inherit (config.sam.fleet) hosts builder builderHelper;
   host = config.networking.hostName;
-  address = hosts.${builder}.address;
-  window = hosts.${builder}.power;
-  onDuty = hosts.${builder}.alwaysOnUntilOwnerSays != null;
+  clients = lib.attrNames (
+    lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
+  );
+  helping = host == builder && builderHelper != null;
+  target = if helping then builderHelper else builder;
+  offloads = helping || lib.elem host clients;
+  callers =
+    lib.optionals (host == builder) clients ++ lib.optionals (host == builderHelper) [ builder ];
+  daemon = "${config.nix.package}/bin/nix-daemon --stdio";
+  heavyLane = lib.head (
+    import ../workers/heavy-lock-wrappers.nix {
+      inherit (pkgs) writeShellScriptBin;
+      nix = config.nix.package;
+      flock = "${pkgs.util-linux}/bin/flock";
+      logger = "${pkgs.util-linux}/bin/logger";
+    }
+  );
+  serve =
+    n:
+    if host == builderHelper && n == builder then
+      "${pkgs.coreutils}/bin/env HEAVY_LOCK_WAIT_MAX=1 ${heavyLane}/bin/heavy-lane ${daemon}"
+    else
+      daemon;
+  address = hosts.${target}.address;
+  window = if offloads then hosts.${target}.power else null;
+  onDuty = hosts.${target}.alwaysOnUntilOwnerSays != null;
   machines = "/run/nix-builders/machines";
   edge = when: builtins.match "(.+) ([0-9]{2}):([0-9]{2})" when;
-  wake = edge window.wake;
+  wakes = map edge (lib.toList window.wake);
   off = edge window.off;
   hour = e: lib.toInt (lib.removePrefix "0" (lib.elemAt e 1));
-  first = hour wake + 1;
+  first = wake: hour wake + 1;
   last = hour off - (if lib.elemAt off 2 == "00" then 1 else 0);
-  hourly = "${lib.head wake} ${lib.fixedWidthNumber 2 first}..${lib.fixedWidthNumber 2 last}:00";
+  hourly =
+    wake: "${lib.head wake} ${lib.fixedWidthNumber 2 (first wake)}..${lib.fixedWidthNumber 2 last}:00";
   opens =
+    wake:
     let
       at = hour wake * 60 + lib.toInt (lib.removePrefix "0" (lib.elemAt wake 2)) + 10;
     in
     "${lib.head wake} ${lib.fixedWidthNumber 2 (at / 60)}:${lib.fixedWidthNumber 2 (lib.mod at 60)}";
-  clients = lib.attrNames (
-    lib.filterAttrs (n: h: n != builder && !h.sleeps && h.storeCacheKey != null) hosts
-  );
 in
 {
   config = lib.mkMerge [
@@ -36,6 +58,8 @@ in
           message = "modules/core/remote-builds.nix: ${host} is sam.fleet.builder and takes aarch64-linux builds, so it must emulate aarch64-linux (boot.binfmt.emulatedSystems).";
         }
       ];
+    })
+    (lib.mkIf (callers != [ ]) {
       users.groups.nix-builder = { };
       users.users.nix-builder = {
         isSystemUser = true;
@@ -45,10 +69,8 @@ in
           n:
           ''restrict,from="${
             lib.concatStringsSep "," ([ hosts.${n}.address ] ++ hosts.${n}.extraAddresses)
-          }",command="${config.nix.package}/bin/nix-daemon --stdio" ${
-            config.programs.ssh.knownHosts.${n}.publicKey
-          }''
-        ) clients;
+          }",command="${serve n}" ${config.programs.ssh.knownHosts.${n}.publicKey}''
+        ) callers;
       };
       nix.settings.trusted-users = [
         "root"
@@ -56,11 +78,11 @@ in
       ];
       services.openssh.settings.AllowUsers = [ "nix-builder" ];
     })
-    (lib.mkIf (lib.elem host clients) {
+    (lib.mkIf offloads {
       assertions = [
         {
           assertion = config.nix.settings.max-jobs != 0;
-          message = "modules/core/remote-builds.nix: ${host} offloads its builds to ${builder}, which sleeps; max-jobs 0 would leave no local fallback while it is off.";
+          message = "modules/core/remote-builds.nix: ${host} offloads its builds to ${target}, which sleeps; max-jobs 0 would leave no local fallback while it is off.";
         }
       ];
       nix = {
@@ -71,12 +93,9 @@ in
             sshUser = "nix-builder";
             sshKey = "/etc/ssh/ssh_host_ed25519_key";
             protocol = "ssh-ng";
-            systems = [
-              "x86_64-linux"
-              "aarch64-linux"
-            ];
-            maxJobs = 2;
-            speedFactor = 2;
+            systems = [ "x86_64-linux" ] ++ lib.optional (!helping) "aarch64-linux";
+            maxJobs = if helping then 1 else 2;
+            speedFactor = if helping then 1 else 2;
             supportedFeatures = [
               "benchmark"
               "big-parallel"
@@ -94,17 +113,27 @@ in
           ServerAliveCountMax 4
       '';
     })
-    (lib.mkIf (lib.elem host clients && window != null) {
+    (lib.mkIf (offloads && window != null) {
       assertions = [
         {
-          assertion = wake != null && off != null && lib.head wake == lib.head off && first <= last;
-          message = "modules/core/remote-builds.nix: ${builder}'s power window (${window.wake} to ${window.off}) must be `<days> HH:MM` with the same days at both ends and a whole hour between them, for the builder's hourly re-open.";
+          assertion =
+            off != null
+            && lib.all (
+              wake:
+              wake != null
+              && lib.elem (lib.head off) [
+                (lib.head wake)
+                "*-*-*"
+              ]
+              && first wake <= last
+            ) wakes;
+          message = "modules/core/remote-builds.nix: ${target}'s power window (${toString (lib.toList window.wake)} to ${window.off}) must be `<days> HH:MM`, off on the wake's days or every day, with a whole hour between them, for the builder's hourly re-open.";
         }
       ];
       nix.settings.builders = lib.mkForce "@${machines}";
       systemd = {
         services.nix-builder-window = {
-          description = "Offer ${builder} as a remote builder ${
+          description = "Offer ${target} as a remote builder ${
             if onDuty then "around the clock while it answers" else "inside its power window"
           }";
           serviceConfig = {
@@ -115,11 +144,14 @@ in
               lib.optional (!onDuty) (
                 pkgs.writeShellScript "nix-builder-window-open" ''
                   next() {
-                    ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
-                      ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
+                    ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$@" |
+                      ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p' |
+                      ${pkgs.coreutils}/bin/sort | ${pkgs.coreutils}/bin/head -n 1
                   }
                   base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-                  [[ $(next ${lib.escapeShellArg window.off}) < $(next ${lib.escapeShellArg window.wake}) ]]
+                  [[ $(next ${
+                    lib.escapeShellArgs (map (wake: "${lib.head wake} ${lib.elemAt off 1}:${lib.elemAt off 2}") wakes)
+                  }) < $(next ${lib.escapeShellArgs (lib.toList window.wake)}) ]]
                 ''
               )
               ++ [ "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22" ];
@@ -127,7 +159,7 @@ in
           };
         };
         services.nix-builder-window-close = lib.mkIf (!onDuty) {
-          description = "Withdraw ${builder} as a remote builder at its power-off time, every day, so a window opened on another day (on duty, a switch) shuts that night too";
+          description = "Withdraw ${target} as a remote builder at its power-off time, every day, so a window opened on another day (on duty, a switch) shuts that night too";
           serviceConfig = {
             Type = "oneshot";
             ExecStart = "${config.systemd.package}/bin/systemctl stop nix-builder-window.service";
@@ -136,14 +168,7 @@ in
         timers.nix-builder-window = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar =
-              if onDuty then
-                [ "*-*-* *:00:00" ]
-              else
-                [
-                  opens
-                  hourly
-                ];
+            OnCalendar = if onDuty then [ "*-*-* *:00:00" ] else map opens wakes ++ map hourly wakes;
             Persistent = false;
           };
         };

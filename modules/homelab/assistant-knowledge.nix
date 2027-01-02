@@ -13,8 +13,8 @@ let
     url = "https://huggingface.co/janusz-bit/multilingual-e5-small-gguf/resolve/57c0a8f1481a66ca991375e4f87311c9e4bd0cc5/multilingual-e5-small-q8_0.gguf";
     hash = "sha256-OpjdiJ7hUtkjmRxg3y+tIeOfdEGl7jAqCgUNUTeZO2A=";
   };
+  settings.rag.bypass_embedding_and_retrieval = false;
   pinned = {
-    BYPASS_EMBEDDING_AND_RETRIEVAL = "False";
     VECTOR_DB = "chroma";
     EMBEDDING_ENGINE = "openai";
     EMBEDDING_MODEL = name;
@@ -25,12 +25,18 @@ let
     RERANKING_MODEL = "";
     ENABLE_HYBRID_SEARCH = "False";
     RETRIEVAL_FULL_CONTEXT = "False";
-    USER_PERMISSIONS_WORKSPACE_KNOWLEDGE_ACCESS = "False";
-    USER_PERMISSIONS_CHAT_FILE_UPLOAD = "False";
   };
+  expected =
+    pinned
+    // (pkgs.openWebuiSettings.render {
+      inherit settings;
+      secretFiles = { };
+    }).environment;
   env = config.systemd.services.assistant.environment;
 in
 {
+  imports = [ ./assistant-settings.nix ];
+
   options.homelab.assistant.embeddings.port = mkOption {
     type = types.port;
     default = 8116;
@@ -39,7 +45,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    homelab.assistant.backendPorts = [ port ];
+    homelab.assistant = {
+      backendPorts = [ port ];
+      inherit settings;
+    };
 
     sam.memory.expendable."assistant-embeddings.slice" =
       "the assistant's embeddings: stateless, so a kill fails one upload or query and the unit restarts; chats keep answering";
@@ -85,9 +94,9 @@ in
 
     assertions = [
       {
-        assertion = lib.all (n: env.${n} or null == pinned.${n}) (lib.attrNames pinned);
+        assertion = lib.all (n: env.${n} or null == expected.${n}) (lib.attrNames expected);
         message = "modules/homelab/assistant-knowledge.nix: assistant.service's environment overrides a pinned Open WebUI setting: ${
-          toString (lib.filter (n: env.${n} or null != pinned.${n}) (lib.attrNames pinned))
+          toString (lib.filter (n: env.${n} or null != expected.${n}) (lib.attrNames expected))
         }; embeddings come from llama-cpp.service on loopback, with no key.";
       }
     ];

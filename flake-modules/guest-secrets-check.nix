@@ -527,10 +527,11 @@ let
         "g"
         "i"
       ];
-    "the hosts that sign Codex calls are the three slot hosts, each with a GitHub instance" =
+    "the hosts that sign Codex calls are the four slot hosts, each with a GitHub instance" =
       lib.attrNames keyed == [
         "acer-swift"
         "asus-b460m"
+        "lenovo"
         "msi-ms7758"
       ]
       && lib.all (
@@ -620,7 +621,7 @@ let
     h: c:
     let
       h' = "${h} with a Codex key and a GitHub egress secret";
-      failing = map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+      failing = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions c;
       secret = c.sops.secrets.codex_api_key or { };
       dev = c.services.devEnvironments;
       unit = c.systemd.services.dev-env-egress.serviceConfig;

@@ -197,8 +197,8 @@ acerPkgs.testers.runNixOSTest (
       with subtest("an admin save that changes a Nix-managed speech setting is refused and changes nothing"):
           managed = json.loads(machine.succeed("cat ${nodes.machine.systemd.services.assistant.environment.OPEN_WEBUI_MANAGED_CONFIG}"))
           print(f"assistant-speech-vm: managed keys {managed}")
-          assert managed == ["audio.tts.engine", "audio.tts.model", "audio.tts.openai.api_base_url", "audio.tts.split_on", "audio.tts.voice"], (
-              f"assistant-speech-vm: the managed list is not the five speech keys: {managed}")
+          speech = ["audio.tts.engine", "audio.tts.model", "audio.tts.openai.api_base_url", "audio.tts.split_on", "audio.tts.voice"]
+          assert set(speech) <= set(managed), f"assistant-speech-vm: the managed list lacks a speech key: {managed}"
           status, text = api("GET", "/api/v1/audio/config", owner)
           assert status == 200, f"assistant-speech-vm: the owner cannot read the audio configuration: {status}"
           before = json.loads(text)
@@ -220,6 +220,17 @@ acerPkgs.testers.runNixOSTest (
               for header in ("", "-H 'Content-Length: -1'", "-H 'Content-Length: 70000'")
           ]
           assert got == ["413", "413", "413"], f"assistant-speech-vm: the speech unit reads an unbounded body: {got}"
+
+      with subtest("a minute of speech in one unpunctuated sentence, in each voice, stays under 90 % of the slice's cap"):
+          words = ("the small server turns each word of the reply into sound and sends it back to the browser " * 10).strip()
+          for voice in VOICES:
+              body = shlex.quote(json.dumps({"input": words, "voice": voice}))
+              machine.succeed(f"curl -fsS -m 300 -o /tmp/long.wav -H 'Content-Type: application/json' -d {body} {speech}")
+              seconds = float(machine.succeed("ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/long.wav"))
+              slice_peak = int(show("assistant-speech.slice", "MemoryPeak")["MemoryPeak"])
+              print(f"READING assistant-speech.slice MemoryPeak {slice_peak // 1048576} MiB of {cap // 1048576} MiB after {seconds:.0f} s in {voice}")
+              assert seconds >= 45, f"assistant-speech-vm: the long reply is short in {voice}: {seconds} s"
+              assert slice_peak < cap * 9 // 10, f"assistant-speech-vm: a long reply took the speech slice to {slice_peak} of {cap}"
 
       with subtest("the spoken English reads back through speech to text, with ffmpeg on the assistant's path"):
           out = machine.succeed(

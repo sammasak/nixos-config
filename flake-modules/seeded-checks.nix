@@ -41,6 +41,7 @@ let
           "native-oidc"
           "otlp"
           "outpost-checks"
+          "probe"
           "routes"
         ]
         (
