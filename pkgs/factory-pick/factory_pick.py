@@ -696,7 +696,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
          configured: set[str] | None = None, *, drops: dict[str, dict[str, str]],
-         held: bool = False) -> list[list[Step]]:
+         pace_held: bool = False) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -1147,7 +1147,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         kinds = set(s["kinds"]) - (LIMITED if limited else set())
         pick = next(((k, it) for k, it in pool if (k in kinds or k == "review" and LIGHT in kinds and light(it))
                      and it.key not in taken and not (k == "review" and sid in own(it))
-                     and not (held and k == "implement" and not any(HOTFIX in x.labels for x in group(it)))), None)
+                     and not (pace_held and k == "implement" and not any(HOTFIX in x.labels for x in group(it)))), None)
         if pick is None:
             continue
         pane = h.roots.get(s["slot"])
@@ -1542,7 +1542,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops=drops, held=held), time.monotonic()
+                            configured, drops=drops, pace_held=held), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
