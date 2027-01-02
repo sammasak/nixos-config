@@ -27,7 +27,6 @@ in
   config = lib.mkIf (cfg.jobs != { }) {
     systemd.services =
       lib.mapAttrs (unit: _: {
-        path = [ pkgs.systemd ];
         serviceConfig = {
           StateDirectory = lib.mkAfter [ "backup-metrics/${unit}" ];
           StateDirectoryMode = lib.mkDefault "0700";

@@ -128,7 +128,8 @@ class BackupMetricsTests(unittest.TestCase):
         self.assertIn('homelab_backup_last_success_timestamp_seconds{backup="authentik-backup",validation="archive_list"} 1690.0', text)
         self.assertIn('homelab_backup_last_success_duration_seconds{backup="authentik-backup",validation="archive_list"} 10.0', text)
         self.assertIn('homelab_backup_collector_last_success_timestamp_seconds 999999', text)
-        self.assertEqual(list(self.root.glob('tmp*')), [])
+        self.assertEqual(sorted(str(f.relative_to(self.root)) for f in self.root.rglob('*')),
+                         ['authentik-backup', 'authentik-backup/success.json', 'backup.prom'])
         output_dir.mkdir(exist_ok=True)
         (output_dir / "backup.prom").write_text(text)
 

@@ -212,7 +212,7 @@ in
           '';
         live-check-backup-shipping =
           let
-            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\n";
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\nexit \"\${CODE:-0}\"\n";
             check = shipping: lib.getExe (backupShipping pkgs ssh shipping);
             backup = "homelab_backup_metadata_available{backup=\"a\",validation=\"archive_list\"} 1\nhomelab_backup_collector_last_success_timestamp_seconds 150\n";
             good = "644 200\n100\n${backup}";
@@ -221,6 +221,7 @@ in
           pkgs.runCommand "live-check-backup-shipping" { } ''
             REPLY=$'${good}' ${check false} host
             REPLY=$'${lenovo}' ${check true} host
+            if CODE=1 REPLY=$'${good}' ${check false} host; then echo "backup-shipping: passed on a failed remote command" >&2; exit 1; fi
             for reply in $'${lib.replaceStrings [ "644 200" ] [ "600 200" ] good}' $'${
               lib.replaceStrings [ "644 200" ] [ "644 99" ] good
             }' $'${
