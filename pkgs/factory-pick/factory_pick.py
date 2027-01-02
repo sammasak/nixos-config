@@ -144,7 +144,7 @@ NEXT = re.compile(r"Next: (review|hold|parked|none)")
 TRY = re.compile(r"(Prove|Prove-retry): \S+ \(head ([0-9a-f]{40})\)[ \t]*(?:\nMain: (\S+)[ \t]*)?(?=\n|$)")
 PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0-9][A-Za-z0-9._-]*)"
                   r"#([1-9][0-9]{0,9})\s*")
-DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
+DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{7,40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\} (\S+)$',
                       re.MULTILINE)
@@ -681,7 +681,7 @@ def closing(c: Claim, until: float = math.inf, issue: Item | None = None) -> str
         (b for i, b in reversed(issue.comments if issue is not None and c.job == "fix" else []) if c.id < i < until
          and (b.split("\n", 1)[0].rstrip() == "Done: none"
               or (m := DONE_PR.fullmatch(b.split("\n", 1)[0].rstrip())) and int(m.group(1)) == c.item.number
-              and (until < math.inf or m.group(2) == c.item.sha))), None)
+              and (until < math.inf or c.item.sha.startswith(m.group(2))))), None)
 
 
 def close(c: Claim, until: float = math.inf, issue: Item | None = None) -> tuple[list[str], list[str], str] | None:
@@ -945,6 +945,11 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     for it in items:
         c = latest(it)
         try:
+            said = (closing(c, issue=linked.get(it.key)) or "").split("\n", 1)[0].rstrip() if c else ""
+            m = DONE_PR.fullmatch(said)
+            head = next((x.sha for x in items if m and x.pr and x.repo == it.repo and x.number == int(m.group(1))), "")
+            if c and m and len(m.group(2)) < 40 and not marked(it, c, ("Freed",)) and not head.startswith(m.group(2)):
+                raise Failed(f"{it.key}: closing head {m.group(2)} is no prefix of PR #{m.group(1)}'s head")
             got = close(c, issue=linked.get(it.key)) if c else None
         except Failed as e:
             bad.add(it.key)
