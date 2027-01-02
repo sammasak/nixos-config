@@ -141,6 +141,9 @@ scheduled run passes, the retry of the same head included. The check units thems
 they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
 The description names the checks with a gate failure in 24 h (`shipping_gate_step_last_failure_timestamp_seconds`,
 step `nixos-flake-check`, from lenovo's shipping metrics; #2324 row 9), and none recorded when that series is empty.
+It names the heads with a failed scheduled gate record on that host in 7 days (`node_sha:flake_check_gate_failed:count7d`,
+the Loki ruler's count by host and sha), none recorded when there is none. It carries `notify="coordinator"` and goes to
+homelab-coordinator with no night mute (#2385); the owner page does not get it.
 First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
 `jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
 in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
@@ -372,7 +375,8 @@ Fires: for 15 min (#2324 row 2: a slot with leftover work and no pane sat 81 min
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
-(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It carries
+`notify="coordinator"` and goes to homelab-coordinator with no night mute (#2385), not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryDeployBatchFailed

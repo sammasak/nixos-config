@@ -5,6 +5,12 @@ tests:
     input_series:
       - series: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
         values: '0x1440 1x200'
+      - series: 'node_sha:flake_check_gate_failed:count7d{node="acer-swift",sha="0123456789ab"}'
+        values: '1x1700'
+      - series: 'node_sha:flake_check_gate_failed:count7d{node="acer-swift",sha="00aa11bb22cc"}'
+        values: '2x1700'
+      - series: 'node_sha:flake_check_gate_failed:count7d{node="lenovo-21CB001PMX",sha="ffffffffffff"}'
+        values: '1x1700'
       - series: 'shipping_gate_step_last_failure_timestamp_seconds{node="lenovo-21CB001PMX",step="nixos-flake-check",check="ssh-known-hosts"}'
         values: '3600x1700'
       - series: 'shipping_gate_step_last_failure_timestamp_seconds{node="lenovo-21CB001PMX",step="nixos-flake-check",check="grafana-dashboards"}'
@@ -17,12 +23,14 @@ tests:
       - eval_time: 1630m
         alertname: FlakeCheckRed
         exp_alerts:
-          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+          - exp_labels: {severity: warning, team: homelab, notify: coordinator, node: acer-swift}
             exp_annotations:
               summary: "The scheduled full gate on main is red on acer-swift"
-              description: "The last scheduled gate record from acer-swift in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Checks failed in the gate in 24 h: artex-rendered grafana-dashboards. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
+              description: "The last scheduled gate record from acer-swift in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Heads red there in 7 days: 00aa11bb22cc 0123456789ab. Checks failed in the gate in 24 h: artex-rendered grafana-dashboards. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
               query: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the red head and its failed check in /var/lib/scheduled-gate/state.json on that host, rerun the check alone on that head, and fix it on main."
 
   - interval: 1m
     input_series:
@@ -37,12 +45,14 @@ tests:
       - eval_time: 20m
         alertname: FlakeCheckRed
         exp_alerts:
-          - exp_labels: {severity: warning, team: homelab, node: acer-swift}
+          - exp_labels: {severity: warning, team: homelab, notify: coordinator, node: acer-swift}
             exp_annotations:
               summary: "The scheduled full gate on main is red on acer-swift"
-              description: "The last scheduled gate record from acer-swift in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Checks failed in the gate in 24 h: none recorded. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
+              description: "The last scheduled gate record from acer-swift in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Heads red there in 7 days: none recorded. Checks failed in the gate in 24 h: none recorded. Run journalctl -u 'check-*' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step."
               query: 'node:flake_check_gate_red:last7d{node="acer-swift"}'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+              next_action: "Coordinator: read the red head and its failed check in /var/lib/scheduled-gate/state.json on that host, rerun the check alone on that head, and fix it on main."
       - eval_time: 35m
         alertname: FlakeCheckRed
         exp_alerts: []

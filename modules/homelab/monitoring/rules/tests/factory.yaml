@@ -420,7 +420,7 @@ tests:
       - eval_time: 16m
         alertname: FactorySlotStuck
         exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
+          - exp_labels: {severity: warning, team: shipping, notify: coordinator, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
             exp_annotations:
               summary: "1 slots on acer-swift are stuck"
               description: "For 15 min 1 slots on acer-swift have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
