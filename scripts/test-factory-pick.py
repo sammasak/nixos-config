@@ -1250,7 +1250,9 @@ def check_plan(tmp):
             ("a reading that is down", plan_prom(used=0.99, up=0), open_, None, "not 1"),
             ("no reading time", plan_prom(used=0.99, read=None), open_, None, "not within"),
             ("a reset over a week away", plan_prom(used=0.99, resets=NOW_TS + 8 * 86400), open_, None, "not within the week"),
-            ("a NaN used ratio", plan_prom(used="NaN", resets=four), open_, None, "no seven_day used ratio")]:
+            ("a NaN used ratio", plan_prom(used="NaN", resets=four), open_, None, "no seven_day used ratio"),
+            ("an infinite used ratio", plan_prom(used="+Inf", resets=four), open_, None, "no seven_day used ratio"),
+            ("a malformed used ratio", plan_prom(used="0.9x", resets=four), open_, None, "no seven_day used ratio")]:
         if text is None:
             pf.unlink(missing_ok=True)
         else:
@@ -1282,6 +1284,24 @@ def check_plan(tmp):
     r = run(tmp, world, slots=slots)
     check(r.rc == 0 and r.claims() == open_ and "plan claude" not in r.err,
           f"without --plan-file nothing is held or logged ({r.claims()}, {r.err[-300:]})")
+    busy = {"issues": {"o/r": [issue(30, 1, "agent:pool-running"), issue(7, 2, "agent:pool-ready")]},
+            "comments": {"o/r#30": [claim(1, "dev1", "implement")]},
+            "work": {"acer-swift/dev1": 3, "acer-swift/dev2": 0}}
+    two = [slot("dev1"), slot("dev2", ["implement"])]
+    for what, text, labels, want in [
+            ("no --plan-file", None, (), [("acer-swift-dev2", "o/r#7", "implement")]),
+            ("behind the line", plan_prom(used=0.2, resets=four), (), [("acer-swift-dev2", "o/r#7", "implement")]),
+            ("ahead of the line", plan_prom(used=0.99, resets=four), (), []),
+            ("ahead of the line, a hotfix", plan_prom(used=0.99, resets=four), ("hotfix",),
+             [("acer-swift-dev2", "o/r#7", "implement")])]:
+        world = json.loads(json.dumps(busy))
+        world["issues"]["o/r"][1]["labels"] += [{"name": x} for x in labels]
+        if text is not None:
+            pf.write_text(text)
+        r = run(tmp, world, slots=two, args=("--repo", "o/r", *(("--plan-file", str(pf)) if text else ())))
+        got = [c for c in r.claims() if c[0] == "acer-swift-dev2"]
+        check(r.rc == 0 and got == want,
+              f"with dev1 busy on its open claim, {what}: dev2's implement is {got} ({r.err[-300:]})")
     pf.unlink(missing_ok=True)
     st.unlink(missing_ok=True)
 

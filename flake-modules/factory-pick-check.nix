@@ -120,6 +120,7 @@ in
                 ../hosts/acer-swift/configuration.nix
                 ../modules/homelab/factory-pick.nix
                 ../modules/homelab/factory-outcomes.nix
+                ../modules/homelab/usage-reset-pages.nix
               ];
             }
             ''

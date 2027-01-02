@@ -1417,8 +1417,8 @@ def main() -> int:
                    help="merge a PR graded and proved on the current main, and carry a proof to a new main (#2101)")
     p.add_argument("--reviews", type=pathlib.Path, default=None,
                    help="the picker's own record of the review claims it posted; --merge counts only their grades")
-    p.add_argument("--plan-file", help="usage-reset-pages' claude-plan.prom; implement waits for hotfix work alone while "
-                                       "the weekly spend runs ahead of the linear line")
+    p.add_argument("--plan-file", help="usage-reset-pages' claude-plan.prom; while the weekly spend runs ahead of the "
+                                       "linear line, implement waits for hotfix work alone")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     p.add_argument("--transitions", type=pathlib.Path, default=None,
                    help="a node-exporter textfile counting the transitions this pass made")
