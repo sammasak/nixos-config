@@ -81,11 +81,7 @@ let
   lenovo = config.flake.nixosConfigurations.lenovo;
   duty = since: [
     {
-      sam.fleet.hosts.msi-ms7758 = {
-        alwaysOnUntilOwnerSays = lib.mkForce since;
-        power.wake = lib.mkForce "Mon-Fri 08:30";
-        power.off = lib.mkForce "Mon-Fri 21:00";
-      };
+      sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce since;
     }
   ];
   offDuty = duty null;

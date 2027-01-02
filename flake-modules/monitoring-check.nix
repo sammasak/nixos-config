@@ -246,7 +246,7 @@ let
               lib.mapAttrsToList (k: v: "${k}=${builtins.toJSON v}") (t.labels // { inherit job; })
             )
           }}";
-          values = if lib.elem (node t) (downBy.${job} or [ ]) then "0x3700" else "1x3700";
+          values = if lib.elem (node t) (downBy.${job} or [ ]) then "0x4200" else "1x4200";
         }) targets
       ) jobTargets
     );
