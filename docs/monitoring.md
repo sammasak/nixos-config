@@ -133,6 +133,11 @@ See [the measured improvement cycle](monitoring-improvement-cycle.md) for the fl
   state against its limit with the likeliest reason it waits. It takes the state limits from the map's own queries, so
   the two cannot disagree. The Claude plan's five-hour and weekly use comes from lenovo's status line through
   `scripts/usage-reset-pages.py`. Its text panel names the limits no exporter writes yet; none of them is drawn as zero.
+- The throughput page (#2664), `modules/homelab/monitoring/dashboards/factory-throughput.nix`, draws the same factory
+  over time (7 days): delivered, slots, items and waiting by state, lead time, tokens and quotas. Each limit is a line
+  read from the value its alert uses (`modules/homelab/monitoring/rules/factory.nix`, `scripts/usage-reset-pages.py`), red where an alert fires, with the
+  alert named in the panel description; `modules/homelab/monitoring/dashboards/factory-throughput-lint.nix`, run by `checks.x86_64-linux.factory-throughput`,
+  fails a panel with no line and no "no alert", or one naming an alert no factory rule defines.
 - The blind reviewer's score (#2057) is a metric: each review is one `dashboard_review:score` recording rule in
   `modules/homelab/monitoring/rules/dashboard-review.yaml`, its value the score out of 10, `review` its two-digit number and `counted` "yes"
   only when every data source answered in the render. Add a rule after each review; "Start here" draws them as one
