@@ -58,6 +58,7 @@ let
             systemd.user = opt t.raw;
             systemd.tmpfiles.rules = opt (t.listOf t.str);
             homelab.herdrMetrics.enable = opt t.bool;
+            homelab.claudePlan.promFile = opt t.str;
             networking.hostName = opt t.str;
             sam = opt t.raw;
             users.users = opt t.raw;
@@ -67,6 +68,7 @@ let
           config = {
             homelab = {
               herdrMetrics.enable = true;
+              claudePlan.promFile = "/var/lib/claude-plan-metrics/claude-plan.prom";
               factoryPick = { inherit hooks; };
             };
             systemd.tmpfiles.rules = [ "d /var/lib/herdr-metrics 0755 ${user} - -" ];
@@ -118,6 +120,7 @@ in
                 ../hosts/acer-swift/configuration.nix
                 ../modules/homelab/factory-pick.nix
                 ../modules/homelab/factory-outcomes.nix
+                ../modules/homelab/usage-reset-pages.nix
               ];
             }
             ''

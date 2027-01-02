@@ -389,6 +389,29 @@ in
           $1 == "factory_pick_last_success_timestamp_seconds" { last = $2 }
           END { exit !(last != "" && systime() - last <= 2400) }
         '';
+        factory-pick-plan = pkgs.writeScriptBin "factory-pick-plan" ''
+          #!${lib.getExe pkgs.gawk} -f
+          @load "filefuncs"
+          BEGIN {
+            ARGV[1] = "${lenovo.config.homelab.claudePlan.promFile}"; ARGV[2] = "/var/lib/herdr-metrics/factory-pick.prom"; ARGC = 3
+            if (stat(ARGV[2], st) != 0) exit 1
+            stamped = st["mtime"]; now = systime()
+          }
+          FILENAME == ARGV[1] && $1 == "claude_plan_reading_up" { up = $2 }
+          FILENAME == ARGV[1] && $1 == "claude_plan_reading_timestamp_seconds" { read = $2 }
+          FILENAME == ARGV[1] && $1 == "claude_plan_used_ratio{window=\"seven_day\"}" { used = $2 }
+          FILENAME == ARGV[1] && $1 == "claude_plan_resets_at_timestamp_seconds{window=\"seven_day\"}" { reset = $2 }
+          FILENAME == ARGV[2] && $1 == "factory_pick_last_success_timestamp_seconds" { last = $2 }
+          FILENAME == ARGV[2] && $1 == "factory_pick_plan_held{plan=\"claude\"}" { held = $2 }
+          FILENAME == ARGV[2] && $1 == "factory_pick_plan_pace{plan=\"claude\"}" { pace = $2 }
+          END {
+            if (last == "" || now - last > 2400 || (held != "0" && held != "1")) exit 1
+            known = up == "1" && read != "" && now - read <= 1800 && used != "" && reset > now && reset <= now + 604800
+            if (pace == "") exit known && read < stamped
+            want = used - (1 - (reset - stamped) / 604800)
+            exit !(used != "" && reset != "" && (pace - want) ^ 2 <= 0.0001 && held == (pace > 0.10))
+          }
+        '';
         claude-plan = pkgs.writeScriptBin "claude-plan" ''
           #!${lib.getExe pkgs.gawk} -f
           @load "filefuncs"

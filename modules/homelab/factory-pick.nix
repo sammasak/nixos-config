@@ -235,6 +235,8 @@ in
               "%S/factory-pick/reviews.json"
               "--stamp"
               stamp
+              "--plan-file"
+              config.homelab.claudePlan.promFile
               "--transitions"
               "${stampDir}/factory-transitions.prom"
               "--hooks"

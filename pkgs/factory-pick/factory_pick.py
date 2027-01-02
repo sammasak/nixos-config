@@ -49,7 +49,9 @@ clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
 so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
 (asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
-each prove-pr's PROSE (NO_EVAL), so its proof evaluates no host; unread files give it none. Dry run unless
+each prove-pr's PROSE (NO_EVAL), so its proof evaluates no host; unread files give it none. While the Claude plan's
+weekly spend in --plan-file runs more than PACE_BAND ahead of the linear line through its window (#2734), no implement
+job starts except on an item that is hotfix or linked to one; an unknown reading holds nothing. Dry run unless
 --apply."""
 
 from __future__ import annotations
@@ -83,6 +85,9 @@ DROPS = ("closing_grammar", "unknown_pool_label", "swallowed_failed")
 HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
+PACE_BAND = 0.10
+WEEK = 7 * 24 * 3600
+PLAN_FRESH = 30 * 60
 DEPLOY = f"{AUTHOR}/nixos-config"
 PROVEN = {f"{AUTHOR}/herman", DEPLOY}
 SHELLS = {"fish", "bash", "zsh", "sh"}
@@ -152,6 +157,12 @@ LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re
 CALENDAR = r"(\*-\*-\*|[A-Z][a-z]{2}(?:[-,][A-Z][a-z]{2})*) (\d\d|\*)(?:\.\.(\d\d))?:(\d\d)(?:/\d+)?(?::\d\d)?"
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
+PLAN_UP = re.compile(r"^claude_plan_reading_up (\S+)$", re.MULTILINE)
+PLAN_READ = re.compile(r"^claude_plan_reading_timestamp_seconds (\S+)$", re.MULTILINE)
+PLAN_USED = re.compile(r'^claude_plan_used_ratio\{window="seven_day"\} (\S+)$', re.MULTILINE)
+PLAN_RESET = re.compile(r'^claude_plan_resets_at_timestamp_seconds\{window="seven_day"\} (\S+)$', re.MULTILINE)
+PACE_SERIES = 'factory_pick_plan_pace{plan="claude"}'
+HELD_SERIES = 'factory_pick_plan_held{plan="claude"}'
 SHELL = ("bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell {user}@{slot} "
          "/run/current-system/sw/bin/fish -l -c ")
 TRIAGE_LAUNCH = SHELL + "\"exec {cmd} \\$argv[3]\" \"$@\"' bash {repo} {n} 'work on {repo}#{m}'"
@@ -574,6 +585,28 @@ def delivery(counted: tuple[list[tuple[str, str, float]], float] | None, up: dic
     return None, [(h, pr, at) for at, h, pr in live]
 
 
+def value(rx: re.Pattern[str], text: str) -> float:
+    m = rx.search(text)
+    try:
+        v = float(m.group(1)) if m else math.nan
+    except ValueError:
+        v = math.nan
+    return v if math.isfinite(v) else math.nan
+
+
+def pace(text: str, now: float) -> float | str:
+    up, read_at, used, resets = (value(rx, text) for rx in (PLAN_UP, PLAN_READ, PLAN_USED, PLAN_RESET))
+    if up != 1:
+        return f"claude_plan_reading_up is {up:g}, not 1"
+    if math.isnan(read_at) or now - read_at > PLAN_FRESH:
+        return f"the reading at {read_at:g} is not within {PLAN_FRESH} s of now"
+    if math.isnan(used):
+        return "no seven_day used ratio"
+    if math.isnan(resets) or not now < resets <= now + WEEK:
+        return f"the seven_day reset {resets:g} is not within the week after now"
+    return used - (1 - (resets - now) / WEEK)
+
+
 def is_night(now: datetime, night: str) -> bool:
     start, end = night.split("-")
     hm = now.astimezone().strftime("%H:%M")
@@ -713,7 +746,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
          configured: set[str] | None = None, *, drops: dict[str, dict[str, str]],
-         merge_hold: str = "") -> list[list[Step]]:
+         merge_hold: str = "", pace_held: bool = False) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -1163,7 +1196,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             continue
         kinds = set(s["kinds"]) - (LIMITED if limited else set())
         pick = next(((k, it) for k, it in pool if (k in kinds or k == "review" and LIGHT in kinds and light(it))
-                     and it.key not in taken and not (k == "review" and sid in own(it))), None)
+                     and it.key not in taken and not (k == "review" and sid in own(it))
+                     and not (pace_held and k == "implement" and not any(HOTFIX in x.labels for x in group(it)))), None)
         if pick is None:
             continue
         pane = h.roots.get(s["slot"])
@@ -1389,7 +1423,7 @@ def pattern(regex: str) -> Any:
     return check
 
 
-def stamp(path: str, rc: int, seconds: float) -> None:
+def stamp(path: str, rc: int, seconds: float, plan_pace: float | None = None, held: bool = False) -> None:
     old: dict[str, float] = {}
     try:
         with open(path, encoding="utf-8") as f:
@@ -1400,7 +1434,10 @@ def stamp(path: str, rc: int, seconds: float) -> None:
     new = {**old, "factory_pick_tick_duration_seconds": round(seconds, 3),
            "factory_pick_ticks_past_deadline_total": late,
            "factory_pick_ticks_past_deadline_in_a_row": (old.get("factory_pick_ticks_past_deadline_in_a_row", 0) + 1)
-           * (seconds > DEADLINE)}
+           * (seconds > DEADLINE), HELD_SERIES: int(held)}
+    new.pop(PACE_SERIES, None)
+    if plan_pace is not None:
+        new[PACE_SERIES] = round(plan_pace, 4)
     if rc == 0:
         new["factory_pick_last_success_timestamp_seconds"] = round(time.time())
     with open(f"{path}.tmp", "w", encoding="utf-8") as f:
@@ -1440,6 +1477,8 @@ def main() -> int:
                    help="merge a PR graded and proved on the current main, and carry a proof to a new main (#2101)")
     p.add_argument("--reviews", type=pathlib.Path, default=None,
                    help="the picker's own record of the review claims it posted; --merge counts only their grades")
+    p.add_argument("--plan-file", help="usage-reset-pages' claude-plan.prom; while the weekly spend runs ahead of the "
+                                       "linear line, implement waits for hotfix work alone")
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     p.add_argument("--transitions", type=pathlib.Path, default=None,
                    help="a node-exporter textfile counting the transitions this pass made")
@@ -1524,6 +1563,20 @@ def main() -> int:
                 f"{'unknown' if psi is None else f'{psi:.2f}'}: no new implement or fix job this tick")
             short.add(h)
     slots = [{**s, "kinds": [k for k in s["kinds"] if k not in LIMITED]} if s["host"] in short else s for s in slots]
+    plan_pace: float | None = None
+    if a.plan_file:
+        try:
+            with open(a.plan_file, encoding="utf-8") as f:
+                got_pace = pace(f.read(), now.timestamp())
+        except OSError as e:
+            got_pace = f"{a.plan_file}: {e.strerror or e}"
+        if isinstance(got_pace, str):
+            log(f"plan claude: unknown ({got_pace}), implement dispatched as usual")
+        else:
+            plan_pace = got_pace
+    held = plan_pace is not None and plan_pace > PACE_BAND
+    if plan_pace is not None:
+        log(f"plan claude: pace {plan_pace:+.2f}, " + ("implement held (hotfix only)" if held else "implement open"))
     try:
         work: dict[tuple[str, str], float] | None = work_entries(a.prometheus)
         locked: dict[tuple[str, str], float] | None = work_entries(a.prometheus, "worker_heavy_lock_open")
@@ -1577,7 +1630,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops=drops, merge_hold=merge_hold), time.monotonic()
+                            configured, drops=drops, merge_hold=merge_hold, pace_held=held), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
@@ -1606,7 +1659,7 @@ def main() -> int:
                                          by="picker", prom=a.transitions, hooks=hooks)
     log(f"{GH_CALLS[0]} gh calls this pass, {cache.reads} comment reads")
     if a.stamp:
-        stamp(a.stamp, rc, time.monotonic() - started)
+        stamp(a.stamp, rc, time.monotonic() - started, plan_pace, held)
     return rc
 
 
