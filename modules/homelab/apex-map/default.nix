@@ -70,7 +70,7 @@ let
   powerOf =
     h:
     if h.power != null then
-      "wakes ${daily h.power.wake}, off ${daily h.power.off}"
+      "wakes ${lib.concatMapStringsSep " and " daily (lib.toList h.power.wake)}, off ${daily h.power.off}"
       + lib.optionalString h.power.manualOff " or by hand"
     else if h.alwaysOnUntilOwnerSays != null then
       "kept on since ${h.alwaysOnUntilOwnerSays}"
@@ -115,10 +115,11 @@ let
       entry = entryOf hostName;
       planned = lib.optionalString (h.power != null) (
         let
-          wake = calendar h.power.wake;
+          wakes = map calendar (lib.toList h.power.wake);
+          each = f: concatStringsSep ";" (map f wakes);
           off = calendar h.power.off;
         in
-        ''data-wake-days="${wake.days}" data-wake="${wake.time}" data-off-days="${off.days}" data-off="${off.time}"''
+        ''data-wake-days="${each (w: w.days)}" data-wake="${each (w: w.time)}" data-off-days="${off.days}" data-off="${off.time}"''
       );
       text = concatStringsSep " " (
         [

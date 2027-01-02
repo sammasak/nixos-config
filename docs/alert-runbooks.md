@@ -271,7 +271,7 @@ prometheus-node-exporter` and `journalctl -u factory-outcomes` on lenovo. The li
 ## FactoryPickStale
 
 Fires: `factory_pick_last_success_timestamp_seconds` on lenovo is over 10 min old; the picker's `--stamp` writes it
-after each tick that succeeded, every 2 min, and a tick takes at most 150 s, so at least one tick failed or did not run
+after each tick that succeeded, every 5 min, and a tick takes at most 150 s, so at least one tick failed or did not run
 (#2324 row 6: a tick exited 1 on a slow /exit for 3 ticks). In the 3 days to 28 Dec the age passed 10 min for 25
 minutes in all and never passed 15 min.
 First: `systemctl --user status factory-pick.timer factory-pick` and `journalctl --user -u factory-pick` on lenovo (a
@@ -282,7 +282,7 @@ It goes to homelab-improvements, not the owner page, so the night mute does not 
 
 Fires: `factory_pick_ticks_past_deadline_in_a_row` on lenovo is 2 or more, so two ticks in a row ran over the
 picker's 150 s deadline. `--stamp` adds 1 to the stamp's last value on a late tick and writes 0 on a tick inside the
-deadline, so a gap between ticks (a tick over 2 min skips the timer's next elapse) does not reset it;
+deadline, so a gap between ticks (a tick over 5 min skips the timer's next elapse) does not reset it;
 `factory_pick_ticks_past_deadline_total` counts every late tick and `factory_pick_tick_duration_seconds` holds the last
 tick's length. On 26 Dec a pane's test and mutation runs on lenovo did this to every tick for 15 min (#2216).
 First: `node_load1` and `systemd-cgtop` on lenovo; move the pane's builds and tests to msi or acer. The unit's
@@ -347,8 +347,9 @@ First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` 
 
 Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
 one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
-origin/main to the host that is behind. msi's deploy timer runs 09 to 16:10 only (on weekdays; every day while msi is on duty), so a merge after
-that skews acer and msi until a hand deploy; msi still works as a slot overnight on the older sha, which is the hazard.
+origin/main to the host that is behind. msi's deploy timer runs 09:10 to 18:55 on weekdays and 11:10 to 18:55 at
+weekends (09:10 to 18:55 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
+still works as a slot overnight on the older sha, which is the hazard.
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
 

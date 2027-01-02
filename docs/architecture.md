@@ -65,7 +65,7 @@ with 32-bit graphics, on both towers. Steam opens no inbound port (its Remote Pl
 options stay off), but once signed in its Remote Play can still stream through Valve's relay, outbound only; to keep a
 host from streaming, turn Remote Play off in the Steam client (Settings, Remote Play), as no NixOS option does it.
 The scheduled power-off timer is masked and the workers' shutdown notice does not run in the entry, so a game
-outlasts the 21:00 power-off (Mon-Fri on msi, every day on asus): power the host off by hand afterwards. Wake-on-LAN
+outlasts the 21:00 power-off (every day on both): power the host off by hand afterwards. Wake-on-LAN
 stays armed and the morning wake still applies. A `just deploy` to the host during a gaming session switches it live
 back to the default configuration, which re-arms the 21:00 power-off and starts the inference services.
 

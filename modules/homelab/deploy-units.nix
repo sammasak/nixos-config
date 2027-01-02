@@ -76,15 +76,16 @@ let
       n:
       let
         power = fleet.hosts.${fleetName n}.power or null;
-        at = times hc.calendar;
       in
       power != null
-      && (
-        at == null
-        || days hc.calendar != days power.wake
-        || early h n power.wake at.first
-        || at.last + timeout * 60 > minutes power.off
-      )
+      && lib.any (
+        calendar:
+        let
+          at = times calendar;
+          wake = lib.findFirst (w: days w == days calendar) null (lib.toList power.wake);
+        in
+        at == null || wake == null || early h n wake at.first || at.last + timeout * 60 > minutes power.off
+      ) (lib.toList hc.calendar)
     ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
   onDuty = n: (fleet.hosts.${fleetName n}.alwaysOnUntilOwnerSays or null) != null;
@@ -93,13 +94,16 @@ let
     let
       nodes = lib.filter windowed ([ h ] ++ gating hc);
     in
-    days hc.calendar != null && nodes != [ ] && lib.all onDuty nodes;
+    lib.all (c: days c != null) (lib.toList hc.calendar) && nodes != [ ] && lib.all onDuty nodes;
+  daily = c: "*-*-* ${lib.removePrefix "${days c} " c}";
   onCalendar =
     h: hc:
-    if everyDay h hc then
-      "*-*-* ${lib.removePrefix "${days hc.calendar} " hc.calendar}"
+    if !everyDay h hc then
+      hc.calendar
+    else if lib.isList hc.calendar then
+      lib.unique (map daily hc.calendar)
     else
-      hc.calendar;
+      daily hc.calendar;
 in
 {
   options.homelab.deployUnits = {
@@ -117,12 +121,12 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off. A deploy skips its run while another host's deploy unit runs, its live reading included (each holds RuntimeDirectory /run/deploy-active/<h>, and ConditionDirectoryNotEmpty=!/run/deploy-active), and its timer's next run retries it, so one host is deployed and read at a time; every deploy unit is also ordered after acer-swift's and the deployer's after every other's. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off. One host is deployed and read at a time, its live reading included: each deploy unit holds RuntimeDirectory /run/deploy-active/<h> and starts only while /run/deploy-active is empty (ConditionDirectoryNotEmpty=!/run/deploy-active), and every one is ordered after acer-swift's and the deployer's after every other's, so a deploy fired while one it is ordered after runs waits for it to end and then checks the condition, and one fired while any other runs skips its run, which its timer's next run retries. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
             calendar = lib.mkOption {
-              type = lib.types.str;
+              type = lib.types.either lib.types.str (lib.types.listOf lib.types.str);
               description = "The deploy timer's OnCalendar; its days become every day while the host and every windowed node it needs are on duty.";
             };
             needs = lib.mkOption {
@@ -173,7 +177,7 @@ in
           lib.concatStringsSep ", " (
             lib.mapAttrsToList (
               h: hc:
-              "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
+              "${h} at ${lib.concatStringsSep ", " (lib.toList hc.calendar)} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
         }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off (sam.fleet.hosts.<h>.power).";

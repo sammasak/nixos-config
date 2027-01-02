@@ -83,11 +83,11 @@ let
   labelled = map node (lib.filter (t: t.labels.sleeps or "" == "true") nodeTargets);
   awake = lib.subtractLists sleeping (map node nodeTargets);
   # promtool's clock starts at the Unix epoch, a Thursday 00:00 UTC, inside msi's off window; 10:00 is outside it,
-  # Saturday 12:00 inside again. A host with a fleet power window and no power.manualOff (msi) is planned off in it
+  # Saturday 10:00 inside again, before msi's weekend wake. A host with a fleet power window and no power.manualOff (msi) is planned off in it
   # alone (modules/homelab/monitoring/rules/homelab.nix); the other sleeping hosts are planned off at any time.
   night = "20m";
   day = "10h";
-  saturday = "60h";
+  saturday = "58h";
   homelabRules = import ../modules/homelab/monitoring/rules/homelab.nix {
     inherit lib;
     hosts = lib.mapAttrs (_: h: h // { alwaysOnUntilOwnerSays = null; }) seeded.sam.fleet.hosts;
@@ -226,7 +226,7 @@ let
     };
   };
   # a case at an instant (since the epoch, a Thursday 00:00 UTC) for one host, stated literally so the fleet facts and
-  # the rule cannot drift together: the window's edges are 19:00 and 08:30 UTC, read after the alerts' for (2m planned, 15m outage)
+  # the rule cannot drift together: the window's edges are 19:00 and 08:30 UTC (11:00 at weekends), read after the alerts' for (2m planned, 15m outage)
   windowCase =
     name: at: host: planned:
     ruleTest name at [ host ] {
@@ -246,7 +246,7 @@ let
               lib.mapAttrsToList (k: v: "${k}=${builtins.toJSON v}") (t.labels // { inherit job; })
             )
           }}";
-          values = if lib.elem (node t) (downBy.${job} or [ ]) then "0x3700" else "1x3700";
+          values = if lib.elem (node t) (downBy.${job} or [ ]) then "0x4200" else "1x4200";
         }) targets
       ) jobTargets
     );
@@ -348,6 +348,10 @@ let
         (windowCase "msi off Friday 08:46 UTC is an outage" "32h46m" "msi-ms7758" false)
         (windowCase "asus off Thursday 10:00 UTC is planned" "10h" "asus-b460m" true)
         (windowCase "asus off Friday 12:00 UTC is planned" "36h" "asus-b460m" true)
+        (windowCase "msi off Saturday 10:55 UTC is planned" "58h55m" "msi-ms7758" true)
+        (windowCase "msi off Saturday 11:20 UTC is an outage" "59h20m" "msi-ms7758" false)
+        (windowCase "msi off Saturday 19:05 UTC is planned" "67h5m" "msi-ms7758" true)
+        (windowCase "asus off Saturday 12:00 UTC is planned" "60h" "asus-b460m" true)
       ]
       # a host that is up with its GPU exporter down, inside its planned power-off: no plan hides it
       ++ map (

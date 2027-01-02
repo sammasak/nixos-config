@@ -35,13 +35,15 @@ let
   onDuty = hosts.${target}.alwaysOnUntilOwnerSays != null;
   machines = "/run/nix-builders/machines";
   edge = when: builtins.match "(.+) ([0-9]{2}):([0-9]{2})" when;
-  wake = edge window.wake;
+  wakes = map edge (lib.toList window.wake);
   off = edge window.off;
   hour = e: lib.toInt (lib.removePrefix "0" (lib.elemAt e 1));
-  first = hour wake + 1;
+  first = wake: hour wake + 1;
   last = hour off - (if lib.elemAt off 2 == "00" then 1 else 0);
-  hourly = "${lib.head wake} ${lib.fixedWidthNumber 2 first}..${lib.fixedWidthNumber 2 last}:00";
+  hourly =
+    wake: "${lib.head wake} ${lib.fixedWidthNumber 2 (first wake)}..${lib.fixedWidthNumber 2 last}:00";
   opens =
+    wake:
     let
       at = hour wake * 60 + lib.toInt (lib.removePrefix "0" (lib.elemAt wake 2)) + 10;
     in
@@ -115,14 +117,17 @@ in
       assertions = [
         {
           assertion =
-            wake != null
-            && off != null
-            && lib.elem (lib.head off) [
-              (lib.head wake)
-              "*-*-*"
-            ]
-            && first <= last;
-          message = "modules/core/remote-builds.nix: ${target}'s power window (${window.wake} to ${window.off}) must be `<days> HH:MM`, off on the wake's days or every day, with a whole hour between them, for the builder's hourly re-open.";
+            off != null
+            && lib.all (
+              wake:
+              wake != null
+              && lib.elem (lib.head off) [
+                (lib.head wake)
+                "*-*-*"
+              ]
+              && first wake <= last
+            ) wakes;
+          message = "modules/core/remote-builds.nix: ${target}'s power window (${toString (lib.toList window.wake)} to ${window.off}) must be `<days> HH:MM`, off on the wake's days or every day, with a whole hour between them, for the builder's hourly re-open.";
         }
       ];
       nix.settings.builders = lib.mkForce "@${machines}";
@@ -139,11 +144,14 @@ in
               lib.optional (!onDuty) (
                 pkgs.writeShellScript "nix-builder-window-open" ''
                   next() {
-                    ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$1" |
-                      ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p'
+                    ${config.systemd.package}/bin/systemd-analyze calendar --base-time="$base" "$@" |
+                      ${pkgs.gnused}/bin/sed -n 's/^ *Next elapse: [A-Za-z]* \([^ ]* [^ ]*\).*/\1/p' |
+                      ${pkgs.coreutils}/bin/sort | ${pkgs.coreutils}/bin/head -n 1
                   }
                   base=''${1:-$(${pkgs.coreutils}/bin/date '+%F %T')}
-                  [[ $(next ${lib.escapeShellArg "${lib.head wake} ${lib.elemAt off 1}:${lib.elemAt off 2}"}) < $(next ${lib.escapeShellArg window.wake}) ]]
+                  [[ $(next ${
+                    lib.escapeShellArgs (map (wake: "${lib.head wake} ${lib.elemAt off 1}:${lib.elemAt off 2}") wakes)
+                  }) < $(next ${lib.escapeShellArgs (lib.toList window.wake)}) ]]
                 ''
               )
               ++ [ "${pkgs.netcat-openbsd}/bin/nc -z -w 3 ${address} 22" ];
@@ -160,14 +168,7 @@ in
         timers.nix-builder-window = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar =
-              if onDuty then
-                [ "*-*-* *:00:00" ]
-              else
-                [
-                  opens
-                  hourly
-                ];
+            OnCalendar = if onDuty then [ "*-*-* *:00:00" ] else map opens wakes ++ map hourly wakes;
             Persistent = false;
           };
         };

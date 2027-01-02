@@ -98,8 +98,11 @@ let
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
-        wake = "Mon-Fri ${night.end}";
-        off = "Mon-Fri ${night.start}";
+        wake = [
+          "Mon-Fri ${night.end}"
+          "Sat,Sun 11:00"
+        ];
+        off = "*-*-* ${night.start}";
       };
     };
     asus-b460m = {
@@ -203,8 +206,8 @@ in
                           description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
-                          type = types.str;
-                          description = "When the waker sends the packet, as a systemd OnCalendar expression.";
+                          type = types.either types.str (types.listOf types.str);
+                          description = "When the waker sends the packet, as systemd OnCalendar expressions of `<days> HH:MM`, each its own days; off follows on each.";
                         };
                         off = mkOption {
                           type = types.str;

@@ -61,15 +61,27 @@ let
   lateStep = bare [
     { homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce "Mon-Fri 09..19:00/15"; }
   ];
+  weekendEarly = bare [
+    {
+      homelab.deployUnits.hosts.msi-ms7758.calendar = lib.mkForce [
+        "Mon-Fri 09..16:10"
+        "Sat,Sun 09..16:10"
+      ];
+    }
+  ];
+  asusWeekend = bare [
+    {
+      homelab.deployUnits.hosts.asus-b460m.calendar = lib.mkForce [
+        "Mon-Fri 09..16:50"
+        "Sat,Sun 12..16:10"
+      ];
+    }
+  ];
   piEarly = bare [ { homelab.deployUnits.hosts.black-pi.calendar = lib.mkForce "Mon-Fri 07:00"; } ];
   lenovo = config.flake.nixosConfigurations.lenovo;
   duty = since: [
     {
-      sam.fleet.hosts.msi-ms7758 = {
-        alwaysOnUntilOwnerSays = lib.mkForce since;
-        power.wake = lib.mkForce "Mon-Fri 08:30";
-        power.off = lib.mkForce "Mon-Fri 21:00";
-      };
+      sam.fleet.hosts.msi-ms7758.alwaysOnUntilOwnerSays = lib.mkForce since;
     }
   ];
   offDuty = duty null;
@@ -368,7 +380,7 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer, black-pi and its own deploy every 15 min around the clock, night included (#2672); msi and asus every 15 min on their power window's wake days, from its wake to a last run whose 2 h bound ends by power-off (#1926, #2672)"
+            "lenovo's acer, black-pi and its own deploy every 15 min around the clock, night included (#2672); msi and asus every 15 min on their power window's wake days, from its wake to a last run whose 2 h bound ends by power-off (#1926, #2672), msi's Saturday and Sunday 11:00 wake included (#2676)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* *:00/15";
@@ -381,7 +393,11 @@ in
                 }
               && !(c.systemd.timers ? deploy-lenovo)
               && lenovo.config.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "*-*-* *:02/15"
-              && lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..18:10/15"
+              &&
+                lenovo.config.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == [
+                  "Mon-Fri 09..18:10/15"
+                  "Sat,Sun 11..18:10/15"
+                ]
               && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..18:05/15"
             );
           assert expect
@@ -554,9 +570,12 @@ in
             "off duty: deploy-black-pi requires nix-builder-window.service active right before it reaches msi-ms7758 (gate at ${toString gate}, msi at ${toString msi})"
             (gate != null && msi == gate + 1);
           assert expect
-            "off duty: msi's and black-pi's timers keep msi's weekdays, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
+            "off duty: msi's and black-pi's timers keep msi's weekdays and weekend, asus, still on duty, runs every day, and a single HH:MM keeps its time on duty"
             (
-              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == "Mon-Fri 09..18:10/15"
+              real.systemd.timers.deploy-msi-ms7758.timerConfig.OnCalendar == [
+                "Mon-Fri 09..18:10/15"
+                "Sat,Sun 11..18:10/15"
+              ]
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:02/15"
               && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..18:05/15"
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
@@ -619,6 +638,16 @@ in
                 failing lateStep
               )
             );
+          assert expect "seeded: msi at Sat,Sun 09..16:10, before its 11:00 weekend wake, passes" (
+            caught "msi-ms7758 at Mon-Fri 09..16:10, Sat,Sun 09..16:10 is not inside the window of msi-ms7758" (
+              failing weekendEarly
+            )
+          );
+          assert expect "seeded: asus at Sat,Sun 12..16:10, with no weekend wake, passes" (
+            caught "asus-b460m at Mon-Fri 09..16:50, Sat,Sun 12..16:10 is not inside the window of asus-b460m" (
+              failing asusWeekend
+            )
+          );
           pkgs.writeText "deploy-units-seed-msi-late" "ok";
         deploy-units-seed-deployer-listed =
           assert expect "seeded: lenovo among the hosts passes" (

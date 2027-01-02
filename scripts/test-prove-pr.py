@@ -126,8 +126,10 @@ def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]
 
 
 def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str],
-          extra: tuple[str, ...] = (), path: str = "") -> subprocess.CompletedProcess[str]:
+          extra: tuple[str, ...] = (), path: str = "", keep: bool = False) -> subprocess.CompletedProcess[str]:
     argv, env = argv_env(tmp, repo, bare, prs, checks)
+    if not keep:
+        (tmp / "home" / ".cache" / "prove-pr" / "main-toplevels.json").unlink(missing_ok=True)
     argv[3:3] = extra
     (tmp / "store-built").unlink(missing_ok=True)
     env["PATH"] = path or env["PATH"]
@@ -191,7 +193,8 @@ with tempfile.TemporaryDirectory() as t:
     main12 = re.search(r"^main=([0-9a-f]{12})", out, re.M)
     check("a stack posts no status", (gh_runs.exists(), "status: none posted" in out), (False, True))
     check("the last line names rc, main and seconds", re.fullmatch(
-        rf"prove-pr: rc=1 main={main12 and main12.group(1)} seconds=\d+", out.splitlines()[-1]) is not None, True)
+        rf"prove-pr: rc=1 main={main12 and main12.group(1)} seconds=\d+ prs=3 batch=0 hosts_evaluated=0 "
+        r"hosts_reused=0 built=0", out.splitlines()[-1]) is not None, True)
     check("main printed", re.search(r"^main=([0-9a-f]{40})$", out, re.M) is not None, True)
     for n, h in heads.items():
         check(f"#{n} head printed", re.search(rf"^#{n} head={h} merge=[0-9a-f]{{40}} tree=[0-9a-f]{{40}}$", out,
@@ -415,6 +418,44 @@ with tempfile.TemporaryDirectory() as t:
              re.search(r"nixosConfigurations\.(\w+)\.", r).group(1), "--apply" in r) for r in runs]),
           (0, True, [(False, None, True), (False, "a", False), (False, "b", False), (True, "a", False),
                      (True, "b", False)]))
+    state = tmp / "home" / ".cache" / "prove-pr" / "main-toplevels.json"
+    key = git(bare, "rev-parse", "main^{tree}")
+
+    def again(body: str | None) -> tuple[int, list[str], list[str], str]:
+        nix_runs0.unlink(missing_ok=True)
+        if body is not None:
+            state.write_text(body)
+        p = prove(tmp, "nixos-config", bare, [31], [], keep=True)
+        mains = [re.search(r"nixosConfigurations\.(\w+)\.", r).group(1) for r in nix_runs0.read_text().splitlines()
+                 if "git+file" in r and "toplevel.drvPath" in r]
+        return p.returncode, mains, [ln for ln in p.stdout.splitlines() if ln.startswith("hosts:")], \
+            p.stdout.splitlines()[-1].split(" seconds=")[1].split(" ", 1)[1]
+    check("a proof records main's toplevel drvPaths keyed by main's tree sha (#2681)",
+          json.loads(state.read_text()) if state.exists() else None,
+          {"tree": key, "hosts": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}})
+    check("the next proof on the same main tree reuses both, evaluates the tree's hosts only, same verdict (#2681)",
+          again(None), (0, [], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"],
+                        "prs=1 batch=0 hosts_evaluated=2 hosts_reused=2 built=0"))
+    check("a reused main drvPath still counts a host the tree changes as changed (#2681)",
+          again(json.dumps({"tree": key, "hosts": {"a": "/nix/store/old.drv", "b": "/nix/store/b.drv"}}))[:3],
+          (0, [], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a"]))
+    check("a record of another main tree is evaluated again and replaced (#2681)",
+          (again(json.dumps({"tree": "0" * 40, "hosts": {"a": "/nix/store/old.drv", "b": "/nix/store/old.drv"}})),
+           json.loads(state.read_text())),
+          ((0, ["a", "b"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"],
+            "prs=1 batch=0 hosts_evaluated=4 hosts_reused=0 built=0"),
+           {"tree": key, "hosts": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}}))
+    for what, body in (("a corrupt record", "{not json"), ("a record of no object", "[]"),
+                       ("a record whose hosts are not drvPaths", json.dumps({"tree": key, "hosts": {"a": 1, "b": "x"}}))):
+        check(f"{what} is evaluated again, never a pass from the record (#2681)", again(body)[:3],
+              (0, ["a", "b"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"]))
+    check("a record naming one host reuses it and evaluates the other (#2681)",
+          again(json.dumps({"tree": key, "hosts": {"a": "/nix/store/a.drv"}}))[:2], (0, ["b"]))
+    state.unlink()
+    state.mkdir()
+    check("an unreadable record is evaluated again and the proof still passes (#2681)",
+          again(None)[:3], (0, ["a", "b"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"]))
+    state.rmdir()
     declared = tmp / "declared"
     (tmp / "bin" / "nix").write_text(
         f"#!/bin/sh\necho \"$*\" >> {nix_runs0}\ncase \"$*\" in *\"nixosConfigurations --apply builtins.attrNames\"*) "
@@ -1354,7 +1395,7 @@ with tempfile.TemporaryDirectory() as t:
           (0, False, True))
     pe_hang.touch()
     gh_runs.unlink(missing_ok=True)
-    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "2"))
+    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "5"))
     pe_hang.unlink()
     check("batch: a push-eval timeout posts UNKNOWN on the selecting PR only, never failed=, the part still proved "
           "(#2552)",
@@ -1374,8 +1415,8 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "pe line 11" in p.stdout.splitlines(), "pe line 10" in p.stdout.splitlines(),
            "pe line 40" in p.stdout.splitlines(), [(h, st, u) for h, st, u, _ in pe_posted()],
            re.findall(r"description=UNKNOWN .* batch=2 push-eval=(.*)$", gh_runs.read_text(), re.M)
-           if gh_runs.exists() else None),
-          (0, True, False, True, [(heads[91], "success", ""), (heads[94], "failure", "UNKNOWN ")], ["rc=1 pe line 40"]))
+           if gh_runs.exists() else None, " prs=2 batch=1 " in p.stdout.splitlines()[-1]),
+          (0, True, False, True, [(heads[91], "success", ""), (heads[94], "failure", "UNKNOWN ")], ["rc=1 pe line 40"], True))
     (tmp / "bin" / "nix").write_text(nix_sh)
     (tmp / "bin" / "devenv").write_text(devenv_sh)
     for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
@@ -1395,6 +1436,13 @@ with tempfile.TemporaryDirectory() as t:
     desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
     check("a batch proof with a failing check names it before batch=, a status the picker's PROOF reads",
           (p.returncode, desc.endswith(" failed=foo batch=1"), bool(pick.PROOF.fullmatch(desc))), (1, True, True))
+    (tmp / "build-broken").write_text("foo\n")
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--batch",))
+    (tmp / "build-broken").unlink()
+    last = re.fullmatch(r"prove-pr: rc=1 main=[0-9a-f]{12} seconds=\d+ prs=1 batch=1 hosts_evaluated=\d+ "
+                        r"hosts_reused=\d+ built=(\d+)", p.stdout.splitlines()[-1] if p.stdout else "")
+    check("a batch proof that builds bar and fails foo counts one built in its last line (#2681)",
+          (p.returncode, "checks.x86_64-linux.bar: built" in p.stdout, last and last.group(1)), (1, True, "1"))
     pidfile = tmp / "nix-build-pid"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\nesac\n")
     (tmp / "build-hang").touch()

@@ -73,11 +73,11 @@ let
     if alwaysOn h then
       null
     else
-      {
-        days = days (lib.head (parsed h.power.wake));
-        wake = lib.last (parsed h.power.wake);
+      map (wake: {
+        days = days (lib.head (parsed wake));
+        wake = lib.last (parsed wake);
         off = lib.last (parsed h.power.off);
-      };
+      }) (lib.toList h.power.wake);
   windowed = lib.filter (m: !alwaysOn config.sam.fleet.hosts.${m.label}) config.sam.herdr.machines;
   slots = lib.concatMap (
     m:
@@ -134,7 +134,21 @@ in
   options.homelab.factoryPick.hooks = lib.mkOption {
     type = lib.types.listOf (
       lib.types.submodule {
-        options = lib.genAttrs [ "machine" "from" "to" "unit" ] (_: lib.mkOption { type = lib.types.str; });
+        options =
+          lib.mapAttrs
+            (
+              _: description:
+              lib.mkOption {
+                type = lib.types.str;
+                inherit description;
+              }
+            )
+            {
+              machine = "The machine of pkgs/factory-machine/table.json whose transition starts the unit.";
+              from = "The state of `machine` the transition leaves.";
+              to = "The state of `machine` the transition enters.";
+              unit = "The user unit the picker starts after the transition; a template unit takes the item as its instance.";
+            };
       }
     );
     default = [ ];
@@ -230,7 +244,7 @@ in
         wantedBy = [ "timers.target" ];
         unitConfig.ConditionUser = user;
         timerConfig = {
-          OnCalendar = "*:0/2";
+          OnCalendar = "*:0/5";
           RandomizedDelaySec = "20s";
         };
       };
@@ -263,15 +277,20 @@ in
           m:
           let
             p = config.sam.fleet.hosts.${m.label}.power;
-            w = edge p.wake;
             o = edge p.off;
           in
-          w != null
-          && o != null
-          && valid (lib.head w)
+          o != null
           && valid (lib.head o)
-          && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
-          && lib.last w < lib.last o
+          && lib.all (
+            wake:
+            let
+              w = edge wake;
+            in
+            w != null
+            && valid (lib.head w)
+            && lib.all (d: lib.elem d (days (lib.head o))) (days (lib.head w))
+            && lib.last w < lib.last o
+          ) (lib.toList p.wake)
         ) windowed;
         message = "modules/homelab/factory-pick.nix reads each windowed slot host's power window as `<days> HH:MM` off on every day it wakes and wake before off (${
           toString (map (m: m.label) windowed)
