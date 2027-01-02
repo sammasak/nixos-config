@@ -1694,27 +1694,34 @@ def check_slot_cycles(exe, fo, tmp):
 
 def slot_since_problems(fo):
     """fo.slot_since over the slot-cycles fixture plus acer-swift-dev2 taking a review of sammasak/nixos-config#7 and
-    msi-ms7758-dev1 a fix of skills#8: a busy or stuck slot carries its job's kind, item and start, a freed one its free
-    time and no item, a slot whose worker reports nothing is off, and a window no day opens is closed."""
+    msi-ms7758-dev1 a fix of skills#8 and asus-b460m-dev1 an implement its worker already reports free, read back through the
+    state file: a busy or stuck slot carries its job's kind, item and start, a freed one its free time and neither kind nor
+    item, a slot whose worker reports nothing is off, and a window no day opens is closed."""
     state = fo.State({}, set())
     entries = [json.loads(line) for line in (FIXTURES / "slot-cycles.jsonl").read_text().splitlines()]
     fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries] + [
         (1797763000.0, "factory-transition machine=slot from=free to=working event=review "
                        "item=sammasak/nixos-config#7 slot=acer-swift-dev2 by=picker result=transition"),
         (1797763100.0, "factory-transition machine=slot from=free to=working event=fix item=skills#8 "
-                       "slot=msi-ms7758-dev1 by=picker result=transition")])
+                       "slot=msi-ms7758-dev1 by=picker result=transition"),
+        (1797763200.0, "factory-transition machine=slot from=free to=working event=implement item=nixos-config#11 "
+                       "slot=asus-b460m-dev1 by=picker result=transition")])
     picked = SLOTS + [{"host": "asus-b460m", "slot": "dev1", "kinds": ["light-review"],
                        "window": [{"days": [], "wake": "08:30", "off": "21:00"}]}]
     states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
               ("asus-b460m", "dev1"): "free"}
-    got = fo.slot_since(states, picked, state, datetime(2026, 12, 21, 12, tzinfo=UTC))
+    with tempfile.TemporaryDirectory() as t:
+        path = pathlib.Path(t) / "state.json"
+        fo.write_atomic(path, fo.dump(state))
+        kept = fo.load_state(path)
+    got = fo.slot_since(states, picked, kept, datetime(2026, 12, 21, 12, tzinfo=UTC))
     row = lambda h, s, st, since, window="open", kind="", item="": (
         {"host": h, "slot": s, "state": st, "window": window, "kind": kind, "item": item}, since)
     want = [row("acer-swift", "dev1", "free", 1797761600.0),
             row("acer-swift", "dev2", "busy", 1797763000.0, kind="review", item="sammasak/nixos-config#7"),
             row("msi-ms7758", "dev1", "stuck", 1797763100.0, kind="fix", item="skills#8"),
             row("msi-ms7758", "dev2", "off", 1797761900.0),
-            row("asus-b460m", "dev1", "free", 0.0, window="closed")]
+            row("asus-b460m", "dev1", "free", 1797763200.0, window="closed")]
     return [] if got == want else [got]
 
 
@@ -1723,7 +1730,10 @@ def check_slot_since(exe, fo):
     check(bad == [], f"slot_since gives each listed slot's state, window, open job and its time ({bad})")
     for anchor, mutant in (('states.get((host, slot), "off")', 'states.get((host, slot), "free")'),
                            ('state.jobs[sid] = ("", at)', "pass"),
-                           ('if st in ("busy", "stuck") else ""', 'if st == "busy" else ""')):
+                           ('if st in ("busy", "stuck") else ""', 'if st == "busy" else ""'),
+                           ('"jobs": state.jobs}', '}'),
+                           ('data.get("jobs")', 'data.get("none")'),
+                           ('"kind": kind if item else ""', '"kind": kind')):
         mut = slot_since_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
         check(mut != [], f"mutant: {anchor} made {mutant} fails slot_since_problems ({mut})")
 
