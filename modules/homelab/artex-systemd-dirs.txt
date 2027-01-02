@@ -34,6 +34,7 @@ system/sysinit.target.wants
 system/systemd-backlight@.service.d
 system/systemd-bless-boot.service.d
 system/systemd-boot-random-seed.service.d
+system/systemd-coredump-register.service.d
 system/systemd-coredumpd.service.d
 system/systemd-fsck@.service.d
 system/systemd-hostnamed.service.d
