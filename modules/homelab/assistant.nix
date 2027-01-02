@@ -34,6 +34,17 @@ let
     ui = {
       enable_login_form = false;
       default_user_role = "pending";
+      banners = [
+        {
+          id = "night";
+          type = "info";
+          title = "Night";
+          content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
+          dismissible = true;
+          timestamp = 0;
+        }
+      ];
+      enable_community_sharing = false;
     };
     ldap.enable = false;
     oauth = {
@@ -47,35 +58,68 @@ let
       provider_url = "https://auth.${domain}/application/o/open-webui/.well-known/openid-configuration";
       redirect_uri = "${url}/oauth/oidc/callback";
     };
+    webui.url = url;
+    ollama.enable = false;
+    openai.enable = true;
+    system_model = {
+      query = {
+        retrieval.enable = false;
+        search.enable = false;
+      };
+      follow_up.enable = false;
+      tags.enable = false;
+    };
+    code_interpreter.enable = false;
+    code_execution = {
+      enable = true;
+      engine = "pyodide";
+    };
+    memories.enable = true;
+    notes.enable = true;
+    canvas.enable = true;
+    artifacts.enable = true;
+    calendar.enable = true;
+    automations.enable = true;
+    tether.enable = true;
+    apps.enable = true;
+    channels.enable = true;
+    comments.enable = true;
+    tasks.enable = true;
+    subagents.enable = false;
+    chat.context_compaction = {
+      enable = true;
+      token_cap = 80000;
+    };
+    image_generation = {
+      enable = false;
+      prompt.enable = false;
+    };
+    images.edit.enable = false;
+    video_generation.enable = false;
+    google_drive.enable = false;
+    onedrive.enable = false;
+    audio = {
+      stt = {
+        engine = "";
+        whisper_model = "${whisper}";
+      };
+      realtime.enabled = false;
+    };
   };
   pinned = {
     DATA_DIR = data;
     STATIC_DIR = "${runtime}/static";
     HOME = state;
-    WEBUI_URL = url;
-    WEBUI_BANNERS = builtins.toJSON [
-      {
-        id = "night";
-        type = "info";
-        title = "Night";
-        content = "The local model runs on asus, which powers off at ${lib.last (lib.splitString " " model.off)} and wakes ${model.wake}: no answers in between.";
-        dismissible = true;
-        timestamp = 0;
-      }
-    ];
     WEBUI_SECRET_KEY = "";
     ENABLE_PERSISTENT_CONFIG = "False";
     ENABLE_OAUTH_PERSISTENT_CONFIG = "False";
     OFFLINE_MODE = "True";
-    ENABLE_OLLAMA_API = "False";
-    ENABLE_OPENAI_API = "True";
     OPENAI_API_BASE_URL = "http://127.0.0.1:${toString config.sam.fleet.listeners.gateway-api.port}/v1";
     ENABLE_SIGNUP = "False";
     ENABLE_PASSWORD_AUTH = "False";
     WEBUI_AUTH = "True";
     ENABLE_INITIAL_ADMIN_SIGNUP = "False";
     ENABLE_API_KEYS = "False";
-    ENABLE_COMMUNITY_SHARING = "False";
     ENABLE_ADMIN_CHAT_ACCESS = "False";
     ENABLE_BEARER_SESSIONS = "False";
     WEBUI_ADMIN_EMAIL = "bootstrap@assistant.invalid";
@@ -93,42 +137,12 @@ let
         file_context = true;
       };
     };
-    ENABLE_RETRIEVAL_QUERY_GENERATION = "False";
-    ENABLE_FOLLOW_UP_GENERATION = "False";
-    ENABLE_TAGS_GENERATION = "False";
-    ENABLE_MEMORIES = "True";
-    ENABLE_NOTES = "True";
-    ENABLE_CANVAS = "True";
-    ENABLE_ARTIFACTS = "True";
-    ENABLE_CALENDAR = "True";
-    ENABLE_AUTOMATIONS = "True";
-    ENABLE_CODE_INTERPRETER = "False";
-    ENABLE_CODE_EXECUTION = "True";
-    CODE_EXECUTION_ENGINE = "pyodide";
     ENABLE_FUNCTIONS = "False";
     ENABLE_TOOL_SERVERS = "True";
     TOOL_SERVER_CONNECTIONS = builtins.toJSON (lib.mapAttrsToList connection cfg.toolServers);
     MACHINE_CONNECTIONS = builtins.toJSON (cfg.machines.connections or [ ]);
-    ENABLE_TETHER = "True";
-    ENABLE_APPS = "True";
-    ENABLE_CHANNELS = "True";
-    ENABLE_COMMENTS = "True";
-    ENABLE_TASKS = "True";
-    ENABLE_CONTEXT_COMPACTION = "True";
-    CONTEXT_COMPACTION_TOKEN_CAP = "80000";
-    ENABLE_SUBAGENTS = "False";
-    ENABLE_SEARCH_QUERY_GENERATION = "False";
-    ENABLE_IMAGE_GENERATION = "False";
-    ENABLE_IMAGE_EDIT = "False";
-    ENABLE_IMAGE_PROMPT_GENERATION = "False";
-    ENABLE_VIDEO_GENERATION = "False";
-    ENABLE_GOOGLE_DRIVE_INTEGRATION = "False";
-    ENABLE_ONEDRIVE_INTEGRATION = "False";
     CONTENT_EXTRACTION_ENGINE = "";
-    AUDIO_STT_ENGINE = "";
-    WHISPER_MODEL = "${whisper}";
     WHISPER_COMPUTE_TYPE = "int8";
-    AUDIO_REALTIME_ENABLED = "False";
   };
   expected =
     pinned

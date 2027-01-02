@@ -7,10 +7,10 @@ export function lastAt(days, time, now) {
   return null;
 }
 
-export function plannedOn(wake, off, now) {
-  const woke = lastAt(wake.days, wake.time, now);
+export function plannedOn(wakes, off, now) {
+  const woke = Math.max(...wakes.map((wake) => lastAt(wake.days, wake.time, now) ?? 0));
   const slept = lastAt(off.days, off.time, now);
-  return woke !== null && (slept === null || woke > slept);
+  return woke > 0 && (slept === null || woke > slept);
 }
 
 export function matches(query, text) {

@@ -43,6 +43,35 @@ let
       assert mode == "644" and int(written) >= int(out[1]), out
       assert sorted(out[2:]) == sorted(f'agent_nav_collector_section_failed{{section="{s}"}} 0' for s in ("scan", "stretches", "misses", "rereads", "cost")), out
     '';
+  textfileWriters =
+    pkgs: ssh: adguard:
+    pkgs.writers.writePython3Bin "textfile-writers" { flakeIgnore = [ "E501" ]; } ''
+      import subprocess
+      import sys
+
+      ADGUARD = ${if adguard then "True" else "False"}
+      FILES = ["/run/journal-metrics/journal.prom", "/run/node-exporter-textfile/nixos.prom"] + (["/run/node-exporter-textfile/adguard.prom"] if ADGUARD else [])
+      units = "journal-metrics.service" + (" adguard-textfile.service" if ADGUARD else "")
+      done = subprocess.run(
+          ["${ssh}", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes",
+           f"deploy@{sys.argv[1]}",
+           f"sudo systemctl start {units} && stat -c '%a %Y' {' '.join(FILES)} && stat -c %Y /run/current-system && readlink /run/current-system && cat {' '.join(FILES)}"],
+          capture_output=True, text=True, timeout=120, check=False,
+      )
+      assert done.returncode == 0, (done.returncode, done.stderr)
+      out = done.stdout.splitlines()
+      n = len(FILES)
+      stats = [line.split() for line in out[:n]]
+      switch = int(out[n])
+      toplevel = out[n + 1].rsplit("/", 1)[-1].split("-", 1)[0]
+      body = out[n + 2:]
+      assert [m for m, _ in stats] == ["644"] * n, out
+      assert int(stats[0][1]) >= switch and "homelab_journal_metrics_collection_success 1" in body, out
+      info = [line for line in body if line.startswith("homelab_nixos_info{")]
+      assert len(info) == 1 and f'toplevel="{toplevel}"}}' in info[0], out
+      assert not [line for line in body if line.startswith("homelab_nixos_textfile_failed")], out
+      assert not ADGUARD or (int(stats[2][1]) >= switch and "homelab_dns_up 1" in body), out
+    '';
   assistantModelsBound = 60;
   assistantModels =
     pkgs: ssh: bound: listen:
@@ -77,13 +106,13 @@ let
       remote("systemctl is-active --quiet assistant.service")
       rows = json.loads(remote(f"sudo ${acer.pkgs.python3.interpreter} -I -c {shlex.quote(QUERY)} {shlex.quote(json.dumps(IDS))}"))
       assert sorted(rows) == [[i, 1, "open-webui-declarative"] for i in IDS], rows
-      for i in IDS:
-          body = shlex.quote(json.dumps({"id": i}))
-          code = remote(
-              f"sudo curl -s -o /dev/null -w '%{{http_code}}' -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
-              f"-d {body} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
-          )
-          assert code == "401", (i, code)
+      probes = " --next ".join(
+          f"-s -o /dev/null -w {shlex.quote(i + ' %{http_code}' + chr(10))} -m {ATTEMPT} --retry {RETRY_TIME // DELAY} --retry-delay {DELAY} --retry-max-time {RETRY_TIME} --retry-connrefused -X POST -H 'Content-Type: application/json' "
+          f"-d {shlex.quote(json.dumps({'id': i}))} http://127.0.0.1:${toString listen}/api/v1/models/model/delete"
+          for i in IDS
+      )
+      codes = sorted(line.split() for line in remote(f"sudo curl --parallel {probes}").splitlines())
+      assert codes == [[i, "401"] for i in sorted(IDS)], codes
     '';
 in
 {
@@ -126,6 +155,35 @@ in
             done
             touch $out
           '';
+        live-check-textfile-writers =
+          let
+            ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nprintf %s \"$REPLY\"\n";
+            check = adguard: lib.getExe (textfileWriters pkgs ssh adguard);
+            journal = "homelab_journal_metrics_collection_success 1\n";
+            nixos = "homelab_nixos_info{version=\"26.11\",toplevel=\"abc\"} 1\nhomelab_nixos_generation 7\n";
+            good = "644 200\n644 90\n100\n/nix/store/abc-nixos-system-host\n${journal}${nixos}";
+            dns = "homelab_dns_up 1\n";
+            lenovo = "644 200\n644 90\n644 150\n100\n/nix/store/abc-nixos-system-host\n${journal}${nixos}${dns}";
+          in
+          pkgs.runCommand "live-check-textfile-writers" { } ''
+            REPLY=$'${good}' ${check false} host
+            REPLY=$'${lenovo}' ${check true} host
+            for reply in $'${lib.replaceStrings [ "644 200" ] [ "600 200" ] good}' $'${
+              lib.replaceStrings [ "644 90" ] [ "600 90" ] good
+            }' $'${lib.replaceStrings [ "644 200" ] [ "644 99" ] good}' $'${
+              lib.replaceStrings [ "success 1" ] [ "success 0" ] good
+            }' $'${lib.replaceStrings [ "toplevel=\"abc\"" ] [ "toplevel=\"old\"" ] good}' $'${
+              lib.replaceStrings [ nixos ] [ "" ] good
+            }' $'${good}homelab_nixos_textfile_failed{reason="version-unreadable"} 1\n' $'${good}${lib.head (lib.splitString "\n" nixos)}\n' ""; do
+              if REPLY="$reply" ${check false} host; then echo "textfile-writers: passed on $reply" >&2; exit 1; fi
+            done
+            for reply in $'${lib.replaceStrings [ "644 150" ] [ "600 150" ] lenovo}' $'${
+              lib.replaceStrings [ "644 150" ] [ "644 99" ] lenovo
+            }' $'${lib.replaceStrings [ dns ] [ "homelab_dns_up 0\n" ] lenovo}' $'${good}'; do
+              if REPLY="$reply" ${check true} host; then echo "textfile-writers adguard: passed on $reply" >&2; exit 1; fi
+            done
+            touch $out
+          '';
         live-check-assistant-models =
           let
             ssh = pkgs.writeScript "ssh" "#!${pkgs.runtimeShell}\nexec \"$FAKE_SSH\" \"$@\"\n";
@@ -150,13 +208,14 @@ in
     let
       host-healthy = hostHealthy pkgs (lib.getExe' pkgs.openssh "ssh");
       nav-metrics = navMetrics pkgs (lib.getExe' pkgs.openssh "ssh");
+      textfile-writers = textfileWriters pkgs (lib.getExe' pkgs.openssh "ssh") false;
     in
     {
-      black-pi = { inherit host-healthy; };
-      msi-ms7758 = { inherit host-healthy nav-metrics; };
-      asus-b460m = { inherit host-healthy nav-metrics; };
+      black-pi = { inherit host-healthy textfile-writers; };
+      msi-ms7758 = { inherit host-healthy nav-metrics textfile-writers; };
+      asus-b460m = { inherit host-healthy nav-metrics textfile-writers; };
       acer-swift = {
-        inherit host-healthy nav-metrics;
+        inherit host-healthy nav-metrics textfile-writers;
         open-webui = pkgs.writers.writePython3Bin "open-webui" { flakeIgnore = [ "E501" ]; } ''
           import subprocess
           import sys
@@ -209,8 +268,6 @@ in
           import subprocess
           import sys
 
-          OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
-
 
           def remote(script):
               return subprocess.run(
@@ -231,8 +288,10 @@ in
           remote("systemctl is-active --quiet assistant-maps.service")
           tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
           assert tools == sorted(json.loads('${builtins.toJSON maps.functions}')), tools
-          trip = rpc("tools/call", {"name": "plan_trip", "arguments": {"trip": "live check", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}]}})
-          assert trip["content"][0]["text"] == OFF and trip["_meta"]["map"]["pins"] == [], trip
+          found = rpc("tools/call", {"name": "search_places", "arguments": {"query": "Uppsala", "limit": 1}})
+          pins = found["_meta"]["map"]["pins"]
+          assert found["content"][0]["text"].startswith("1. Uppsala, SE") and [p["name"] for p in pins] == ["Uppsala"], found
+          assert abs(pins[0]["lat"] - 59.86) < 0.1 and abs(pins[0]["lon"] - 17.64) < 0.1, pins
           peak, cap = remote(
               "systemctl show -P MemoryPeak assistant-maps.slice; systemctl show -P MemoryMax assistant-maps.slice"
           ).split()
@@ -294,12 +353,24 @@ in
           assert int(peak) < int(cap) * 9 // 10, (peak, cap)
         '';
         inherit host-healthy nav-metrics;
+        textfile-writers = textfileWriters pkgs (lib.getExe' pkgs.openssh "ssh") true;
         factory-outcomes = pkgs.writeScriptBin "factory-outcomes" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
           $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
           $1 == "factory_outcomes_source_failed{source=\"nixos-config\"}" && $2 == 1 { bad = 1 }
           END { exit !(last != "" && systime() - last <= 900 && !bad) }
+        '';
+        github-rate = pkgs.writeScriptBin "github-rate" ''
+          #!${lib.getExe pkgs.gawk} -f
+          BEGIN {
+            if (system("${lib.getExe' pkgs.openssh "ssh"} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@" ARGV[1] " sudo systemctl start factory-outcomes.service") != 0) exit
+            ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2
+          }
+          $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
+          $1 == "factory_github_rate_read_up" { up = $2 }
+          match($1, /^factory_github_rate_(remaining|limit)\{resource="(core|graphql)"\}$/, m) && $2 >= 0 { seen[m[1] m[2]] = 1 }
+          END { exit !(last != "" && systime() - last <= 900 && up == "1" && length(seen) == 4) }
         '';
         factory-pick = pkgs.writeScriptBin "factory-pick" ''
           #!${lib.getExe pkgs.gawk} -f
@@ -311,6 +382,7 @@ in
           #!${lib.getExe pkgs.gawk} -f
           @load "filefuncs"
           BEGIN {
+            if (system("XDG_RUNTIME_DIR=/run/user/$(${lib.getExe' pkgs.coreutils "id"} -u) ${lib.getExe' pkgs.systemd "systemctl"} --user start usage-reset-pages.service") != 0) exit
             ARGV[1] = "/var/lib/claude-plan-metrics/claude-plan.prom"; ARGC = 2
             if (stat(ARGV[1], st) != 0 || systime() - st["mtime"] > 900) { stale = 1; exit }
           }

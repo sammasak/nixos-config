@@ -98,12 +98,11 @@ let
       power = {
         mac = "d4:3d:7e:4a:f9:3d";
         interface = "enp3s0";
-        wake = "Mon-Fri 11:00";
-        off = "Mon-Fri ${night.start}";
-        offCalendar = [
-          "Mon-Fri 2027..2199-*-* ${night.start}"
-          "2027-01-01 01:00:00"
+        wake = [
+          "Mon-Fri ${night.end}"
+          "Sat,Sun 11:00"
         ];
+        off = "*-*-* ${night.start}";
       };
     };
     asus-b460m = {
@@ -116,12 +115,8 @@ let
       power = {
         mac = "f0:2f:74:32:6b:7f";
         interface = "eno1";
-        wake = "Mon-Fri 11:00";
+        wake = "Mon-Fri ${night.end}";
         off = "*-*-* ${night.start}";
-        offCalendar = [
-          "2027..2199-*-* ${night.start}"
-          "2027-01-01 01:00:00"
-        ];
         manualOff = true;
       };
     };
@@ -200,7 +195,7 @@ in
                   default = null;
                   description = "A work-hours power window (modules/core/power-schedule.nix); null for an always-on host.";
                   type = types.nullOr (
-                    types.submodule (power: {
+                    types.submodule {
                       options = {
                         mac = mkOption {
                           type = types.strMatching "[0-9a-f]{2}(:[0-9a-f]{2}){5}";
@@ -211,17 +206,12 @@ in
                           description = "The NIC the host arms for Wake-on-LAN (upstream's wakeOnLan, as 40-<interface>.link).";
                         };
                         wake = mkOption {
-                          type = types.str;
-                          description = "When the waker sends the packet, as a systemd OnCalendar expression.";
+                          type = types.either types.str (types.listOf types.str);
+                          description = "When the waker sends the packet, as systemd OnCalendar expressions of `<days> HH:MM`, each its own days; off follows on each.";
                         };
                         off = mkOption {
                           type = types.str;
                           description = "When the host powers itself off, as a systemd OnCalendar expression.";
-                        };
-                        offCalendar = mkOption {
-                          type = types.listOf types.str;
-                          default = [ power.config.off ];
-                          description = "The OnCalendar expressions of the host's poweroff timer (modules/core/power-schedule.nix): off, unless a one-off moves a poweroff. Only the timer reads it; the alerts, deploys and picker read off.";
                         };
                         manualOff = mkOption {
                           type = types.bool;
@@ -229,7 +219,7 @@ in
                           default = false;
                         };
                       };
-                    })
+                    }
                   );
                 };
                 quiet = mkOption {

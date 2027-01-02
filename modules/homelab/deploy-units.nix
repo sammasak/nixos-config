@@ -76,15 +76,19 @@ let
       n:
       let
         power = fleet.hosts.${fleetName n}.power or null;
-        at = times hc.calendar;
       in
       power != null
-      && (
+      && lib.any (
+        calendar:
+        let
+          at = times calendar;
+          wake = lib.findFirst (w: days w == days calendar) null (lib.toList power.wake);
+        in
         at == null
-        || days hc.calendar != days power.wake
-        || early h n power.wake at.first
+        || wake == null
+        || early h n wake at.first
         || at.last + timeout * 60 + 120 > minutes power.off
-      )
+      ) (lib.toList hc.calendar)
     ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
   onDuty = n: (fleet.hosts.${fleetName n}.alwaysOnUntilOwnerSays or null) != null;
@@ -93,13 +97,16 @@ let
     let
       nodes = lib.filter windowed ([ h ] ++ gating hc);
     in
-    days hc.calendar != null && nodes != [ ] && lib.all onDuty nodes;
+    lib.all (c: days c != null) (lib.toList hc.calendar) && nodes != [ ] && lib.all onDuty nodes;
+  daily = c: "*-*-* ${lib.removePrefix "${days c} " c}";
   onCalendar =
     h: hc:
-    if everyDay h hc then
-      "*-*-* ${lib.removePrefix "${days hc.calendar} " hc.calendar}"
+    if !everyDay h hc then
+      hc.calendar
+    else if lib.isList hc.calendar then
+      lib.unique (map daily hc.calendar)
     else
-      hc.calendar;
+      daily hc.calendar;
 in
 {
   options.homelab.deployUnits = {
@@ -122,7 +129,7 @@ in
         lib.types.submodule {
           options = {
             calendar = lib.mkOption {
-              type = lib.types.str;
+              type = lib.types.either lib.types.str (lib.types.listOf lib.types.str);
               description = "The deploy timer's OnCalendar; its days become every day while the host and every windowed node it needs are on duty.";
             };
             needs = lib.mkOption {
@@ -173,7 +180,7 @@ in
           lib.concatStringsSep ", " (
             lib.mapAttrsToList (
               h: hc:
-              "${h} at ${hc.calendar} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
+              "${h} at ${lib.concatStringsSep ", " (lib.toList hc.calendar)} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
         }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
