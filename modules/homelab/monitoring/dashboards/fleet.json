@@ -796,7 +796,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "Store cache filesystem free and used",
-      "description": "Free and used bytes on the filesystem holding each store cache's /nix/store (the root filesystem on msi); the red line is RootFilesystemLow's 3 GiB floor on /.",
+      "description": "Free and used bytes on the filesystem holding each store cache's /nix/store (the root filesystem on msi); the red line at 3 GiB comes from RootFilesystemLow, which fires on the free bytes of / below it.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -870,6 +870,54 @@
           "expr": "count by (node) (node_systemd_unit_state{job=\"node-exporter\",name=~\"nixpkgs-weekly-pull@.+\",state=\"failed\",node=~\"$node\"} == 1)",
           "legendFormat": "{{node}} failed",
           "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Store cache units failed or starting (harmonia.socket, harmonia.service)",
+      "description": "Each store cache's harmonia.socket and harmonia.service shown while starting (activating) and when failed, where the red line at 1 for 15 minutes fires NodeSystemdUnitFailed.",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 57
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "max by (node, name, state) (node_systemd_unit_state{job=\"node-exporter\",name=~\"harmonia.*\",state=~\"failed|activating\",node=~\"$node\"} == 1)",
+          "legendFormat": "{{node}} {{name}} {{state}}",
+          "refId": "A"
         }
       ],
       "fieldConfig": {

@@ -94,7 +94,7 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#gputelemetrydown"
 
       - alert: StoreCacheDown
-        expr: up{job="store-cache"} == 0 unless on (node) homelab:node:planned_off
+        expr: up{job="store-cache"} == 0 unless on (node) homelab:node:planned_off and on (node) max by (node) (up{job="node-exporter"} == 1)
         for: 10m
         labels:
           severity: warning
