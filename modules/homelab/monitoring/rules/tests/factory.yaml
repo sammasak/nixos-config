@@ -420,7 +420,7 @@ tests:
       - eval_time: 16m
         alertname: FactorySlotStuck
         exp_alerts:
-          - exp_labels: {severity: warning, team: shipping, notify: improvements, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
+          - exp_labels: {severity: warning, team: shipping, notify: coordinator, job: node-exporter, instance: "192.168.10.110:9100", node: lenovo-21CB001PMX, host: acer-swift, state: stuck}
             exp_annotations:
               summary: "1 slots on acer-swift are stuck"
               description: "For 15 min 1 slots on acer-swift have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
@@ -739,6 +739,64 @@ tests:
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
               dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
               next_action: "Coordinator: find where the work waits on the review, mergeable and merged_not_live cards, then grade, merge or deploy it."
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_prs_delivered_24h{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '10x287 2x96'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+300x384'
+    alert_rule_test:
+      - eval_time: 23h50m
+        alertname: FactoryThroughputLow
+        exp_alerts: []
+      - eval_time: 29h50m
+        alertname: FactoryThroughputLow
+        exp_alerts: []
+      - eval_time: 30h10m
+        alertname: FactoryThroughputLow
+        exp_alerts:
+          - exp_labels: {severity: warning, team: shipping}
+            exp_annotations:
+              summary: "The factory delivered 2 PRs in 24 h, under 50 % of its 7-day average"
+              description: "For 6 h factory_prs_delivered_24h, the deploy repository's PRs whose delivery finished in 24 h, has been under 50 % of its own average over 7 days while factory-outcomes wrote under 20 min ago: throughput is dropping. The throughput page shows which stage slowed: slots, queues, waiting, lead time, tokens or quotas."
+              query: 'sum(factory_prs_delivered_24h{job="node-exporter"}) and on () sum(avg_over_time(factory_prs_delivered_24h{job="node-exporter"}[7d]))'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorythroughputlow"
+              dashboard_url: "https://grafana.sammasak.dev/d/factory-throughput"
+              next_action: "Coordinator: open the throughput page, find the panel that fell with delivery, and act on its limit."
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_prs_delivered_24h{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '10x287 2x96'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0x384'
+    alert_rule_test:
+      - eval_time: 31h
+        alertname: FactoryThroughputLow
+        exp_alerts: []
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_prs_delivered_24h{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '10x384'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+300x384'
+    alert_rule_test:
+      - eval_time: 31h
+        alertname: FactoryThroughputLow
+        exp_alerts: []
+
+  - interval: 5m
+    input_series:
+      - series: 'factory_prs_delivered_24h{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX",repo="nixos-config"}'
+        values: '10x287 6x96'
+      - series: 'factory_outcomes_last_run_timestamp_seconds{job="node-exporter",instance="192.168.10.110:9100",node="lenovo-21CB001PMX"}'
+        values: '0+300x384'
+    alert_rule_test:
+      - eval_time: 31h
+        alertname: FactoryThroughputLow
+        exp_alerts: []
 
   - interval: 1m
     input_series:

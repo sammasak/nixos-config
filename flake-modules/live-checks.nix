@@ -372,6 +372,17 @@ in
           match($1, /^factory_github_rate_(remaining|limit)\{resource="(core|graphql)"\}$/, m) && $2 >= 0 { seen[m[1] m[2]] = 1 }
           END { exit !(last != "" && systime() - last <= 900 && up == "1" && length(seen) == 4) }
         '';
+        hold-reasons = pkgs.writeScriptBin "hold-reasons" ''
+          #!${lib.getExe pkgs.gawk} -f
+          BEGIN {
+            if (system("${lib.getExe' pkgs.openssh "ssh"} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@" ARGV[1] " sudo systemctl start factory-outcomes.service") != 0) exit
+            ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2
+          }
+          $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
+          match($1, /^factory_hold_items\{reason="([a-z-]+)",repo="nixos-config"\}$/, m) && $2 >= 0 { held[m[1]] = 1 }
+          match($1, /^factory_state_unlinked_items\{repo="nixos-config",state="([a-z_]+)"\}$/, m) && $2 >= 0 { unlinked[m[1]] = 1 }
+          END { exit !(last != "" && systime() - last <= 900 && length(held) == 9 && length(unlinked) == 7) }
+        '';
         factory-pick = pkgs.writeScriptBin "factory-pick" ''
           #!${lib.getExe pkgs.gawk} -f
           BEGIN { ARGV[1] = "/var/lib/herdr-metrics/factory-pick.prom"; ARGC = 2 }

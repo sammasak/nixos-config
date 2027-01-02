@@ -172,7 +172,7 @@ groups:
       # the Pi's zone against 85 °C, where its firmware throttles hardest. x86 zones are not paged: acer's package zone
       # sits near 89 °C through a build.
       - alert: NodeTemperatureHigh
-        expr: node_thermal_zone_temp{job="node-exporter",type="cpu-thermal"} >= 85
+        expr: node_thermal_zone_temp{job="node-exporter",type="cpu-thermal"} >= @limit.NodeTemperatureHigh.warning@
         for: 15m
         labels:
           severity: warning
@@ -201,7 +201,7 @@ groups:
       - alert: NodeHwmonTemperatureHigh
         expr: |-
           max by (node) (
-            node_hwmon_temp_celsius{job="node-exporter"} > 92
+            node_hwmon_temp_celsius{job="node-exporter"} > @limit.NodeHwmonTemperatureHigh.warning@
             unless on (node, chip, sensor) node_hwmon_temp_crit_celsius{job="node-exporter"} >= 105
           )
         for: 10m
@@ -217,7 +217,7 @@ groups:
       - alert: NodeCoreTemperatureNearTrip
         expr: |-
           max by (node) (
-            node_hwmon_temp_celsius{job="node-exporter",chip=~"platform_coretemp_.+"} > 95
+            node_hwmon_temp_celsius{job="node-exporter",chip=~"platform_coretemp_.+"} > @limit.NodeCoreTemperatureNearTrip.warning@
             unless on (node, chip, sensor) node_hwmon_temp_crit_celsius{job="node-exporter"} < 105
           )
         for: 3m

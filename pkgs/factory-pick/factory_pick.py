@@ -32,14 +32,20 @@ else `no live check`, #2427; a body whose names moved since a passing proof is p
 more on the current main), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
-labelled agent:pool-pause, and, under the WIP limit or
-while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet
-counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. An item
-labelled hotfix, or linked to one, goes first in every queue: triage, implement, review, fix, prove and merge. The WIP
-count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
-distinct awaiting PRs with a host. A head with no grade of its own whose parents, read by API, are a head graded 9 or
-more and a commit on main is proved first and then credited with that grade when its newest `Grade survives: <graded>
--> <head>` comment (prove-pr.py's, after a clean merge of main) names both (rule 2, #2396). A slot whose guest has the
+labelled agent:pool-pause, and, while delivery is unhealthy, at
+night while a batch awaits live on a host that is up, or while factory.prom's last run is not newer than main's head
+commit (so the picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge
+comment, the grade's Evidence: line quoted. An item labelled hotfix, or linked to one, goes first in every queue:
+triage, implement, review, fix, prove and merge. Delivery is unhealthy, and no implement or fix job starts, while
+factory.prom is unreadable, stale or has a failed source, while Prometheus' up is unread, or while a PR has awaited
+live longer than --live-bound on a host whose --deploy-nodes are all up, counted from the latest of its merge and the
+opening of each --deploy-window it is now inside (a live fail keeps it awaiting); a host that is off, outside a
+--deploy-window (its deploy timer's hours, black-pi's builder window) or waits on a node that is off holds nothing.
+A host whose MemAvailable is under --memory-floor, whose memory pressure rate is 0.2 or more, or whose either reading
+is missing gets no new implement or fix job. A head
+with no grade of its own whose parents, read by API, are a head graded 9 or more and a commit on main is proved first
+and then credited with that grade when its newest `Grade survives: <graded> -> <head>` comment (prove-pr.py's, after a
+clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
 so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
 (asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
@@ -145,10 +151,11 @@ PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0
                   r"#([1-9][0-9]{0,9})\s*")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
-AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
+AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\} (\S+)$',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
-BATCHES = re.compile(r"^factory_wip_batches_total (\S+)$", re.MULTILINE)
+CALENDAR = r"(\*-\*-\*|[A-Z][a-z]{2}(?:[-,][A-Z][a-z]{2})*) (\d\d|\*)(?:\.\.(\d\d))?:(\d\d)(?:/\d+)?(?::\d\d)?"
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
 PLAN_UP = re.compile(r"^claude_plan_reading_up (\S+)$", re.MULTILINE)
 PLAN_READ = re.compile(r"^claude_plan_reading_timestamp_seconds (\S+)$", re.MULTILINE)
@@ -503,7 +510,7 @@ def work_entries(url: str, name: str = "worker_work_entries") -> dict[tuple[str,
     return out
 
 
-def wip(path: str, now: datetime) -> tuple[int, float] | None:
+def wip(path: str, now: datetime) -> tuple[list[tuple[str, str, float]], float] | None:
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -519,20 +526,63 @@ def wip(path: str, now: datetime) -> tuple[int, float] | None:
         log(f"WIP file {path}: last run {last and last.group(1)} is not within {FRESH} s of now")
         return None
     if any(v != "0" for v in SOURCE_FAILED.findall(text)):
-        log(f"WIP file {path}: a source failed its read, the count is unknown")
+        log(f"WIP file {path}: a source failed its read, delivery is unknown")
         return None
-    batches = BATCHES.search(text)
+    out: list[tuple[str, str, float]] = []
+    for labels, value in AWAITING.findall(text):
+        s = dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', labels))
+        try:
+            at = float(value)
+        except ValueError:
+            at = math.nan
+        if s.get("host") and not math.isfinite(at):
+            log(f"WIP file {path}: awaiting live since {value} on {s['host']} is no time, delivery is unknown")
+            return None
+        if s.get("host"):
+            out.append((s["host"], f"{s.get('repo')}#{s.get('pr')}", at))
+    return out, ts
+
+
+def by_node(url: str, query: str) -> dict[str, float]:
+    q = urllib.parse.urlencode({"query": query})
     try:
-        n = float(batches.group(1)) if batches else math.nan
-    except ValueError:
-        n = math.nan
-    if batches and not (math.isfinite(n) and n >= 0 and n == int(n)):
-        log(f"WIP file {path}: factory_wip_batches_total {batches.group(1)} is no count, the count is unknown")
-        return None
-    if batches:
-        return int(n), ts
-    return len({(s.get("repo"), s.get("pr")) for s in (dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', m))
-                                                     for m in AWAITING.findall(text)) if s.get("host")}), ts
+        with urllib.request.urlopen(f"{url}/api/v1/query?{q}", timeout=20) as r:
+            return {str(m["metric"]["node"]): float(m["value"][1]) for m in json.loads(r.read())["data"]["result"]}
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        raise Failed(f"prometheus {url}: {query} ({e!r})") from e
+
+
+def opened(windows: list[str], now: datetime) -> float | None:
+    local, starts = now.astimezone(), [-math.inf]
+    for window in windows:
+        alts = []
+        for alt in window.split("|"):
+            if not (m := re.fullmatch(CALENDAR, alt)):
+                continue
+            days, first, last, minute = m.groups()
+            hi = 23 if first == "*" else int(last or first)
+            start = local.replace(hour=0 if first == "*" else int(first), minute=int(minute), second=0, microsecond=0)
+            if (days == "*-*-*" or any(DAYS.index(d[:3]) <= local.weekday() <= DAYS.index(d[-3:])
+                                       for d in days.split(","))) and start <= local and local.hour <= hi:
+                alts.append(start.timestamp())
+        if not alts:
+            return None
+        starts.append(min(alts))
+    return max(starts)
+
+
+def delivery(counted: tuple[list[tuple[str, str, float]], float] | None, up: dict[str, float] | None,
+             nodes: dict[str, list[str]], windows: dict[str, list[str]], now: datetime,
+             bound: float) -> tuple[str | None, list[tuple[str, str, float]]]:
+    if counted is None or up is None:
+        return f"{'factory.prom' if counted is None else 'up'} unknown", []
+    live = sorted((at, h, pr) for h, pr, at in counted[0] if all(up.get(n, 0) > 0 for n in nodes.get(h, [h])))
+    due = sorted((max(at, start), h, pr) for at, h, pr in live
+                 if (start := opened(windows.get(h, []), now)) is not None)
+    if due and now.timestamp() - due[0][0] > bound:
+        return f"{due[0][2]} awaits live on {due[0][1]} for {(now.timestamp() - due[0][0]) / 60:.0f} min of its " \
+               f"deploy hours, over {bound / 60:.0f}", [(h, pr, at) for at, h, pr in live]
+    return None, [(h, pr, at) for at, h, pr in live]
 
 
 def value(rx: re.Pattern[str], text: str) -> float:
@@ -696,7 +746,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
          configured: set[str] | None = None, *, drops: dict[str, dict[str, str]],
-         pace_held: bool = False) -> list[list[Step]]:
+         merge_hold: str = "", pace_held: bool = False) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -883,8 +933,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                      any(MANUAL in x.labels for x in group(it))),
                                     (f"its repo paused by {PAUSE}, left to the coordinator", it.repo in paused),
                                     ("a protected file", any(PROTECTED.fullmatch(f) for f in files)),
-                                    ("WIP-limited, not prose-only",
-                                     limited and not all(PROSE.fullmatch(f) for f in files)),
+                                    (f"{merge_hold}, not prose-only",
+                                     bool(merge_hold) and not all(PROSE.fullmatch(f) for f in files)),
                                     ("the WIP count is not newer than main's head commit, not prose-only",
                                      counted <= it.main_at and not all(PROSE.fullmatch(f) for f in files))] if bad]
             if not why:
@@ -1407,7 +1457,17 @@ def main() -> int:
                         "from 15 min after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
-                   help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
+                   help="HH:MM-HH:MM, the fleet's night, when no host-changing PR merges while a batch awaits live "
+                        "on a host that is up")
+    p.add_argument("--live-bound", type=float, default=90, help="minutes a PR may await live on an up host")
+    p.add_argument("--memory-floor", type=float, default=3, help="GiB of MemAvailable a host needs for a new job")
+    p.add_argument("--deploy-nodes", action="append", default=[], type=pattern(r"[\w.-]+=[\w.-]+(?:,[\w.-]+)*"),
+                   help="HOST=NODE[,NODE...]: the Prometheus nodes HOST's deploy needs up; a host not named needs "
+                        "itself")
+    p.add_argument("--deploy-window", action="append", default=[],
+                   type=pattern(rf"[\w.-]+={CALENDAR}(?:\|{CALENDAR})*"),
+                   help="HOST=CALENDAR[|CALENDAR...]: an OnCalendar HOST deploys in, such as its deploy timer's or its "
+                        "builder's window; each one named must hold, and a PR awaits live only from its opening")
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
@@ -1470,11 +1530,39 @@ def main() -> int:
         except Failed as e:
             log(f"{e}; {name}'s slots skipped")
             rc = 1
-    counted, limit = wip(a.wip_file, now), 1 if is_night(now, a.night) else 2
-    count = counted[0] if counted else None
-    limited = count is None or count >= limit
+    counted = wip(a.wip_file, now)
+    try:
+        up: dict[str, float] | None = by_node(a.prometheus, 'up{job="node-exporter"}')
+    except Failed as e:
+        log(str(e))
+        up = None
+    nodes = {h: n.split(",") for h, n in (d.split("=", 1) for d in a.deploy_nodes)}
+    windows: dict[str, list[str]] = {}
+    for d in a.deploy_window:
+        windows.setdefault(d.split("=", 1)[0], []).append(d.split("=", 1)[1])
+    why, live = delivery(counted, up, nodes, windows, now, a.live_bound * 60)
+    limited = why is not None
     if limited:
-        log(f"WIP {'unknown' if count is None else count} of {limit}: implement and fix skipped this tick")
+        log(f"delivery unhealthy, {why}: implement and fix skipped this tick")
+    else:
+        log(f"delivery healthy: {len(live)} awaiting live, oldest "
+            f"{(now.timestamp() - live[0][2]) / 60 if live else 0:.0f} min")
+    merge_hold = f"delivery unhealthy, {why}" if limited else (
+        f"night, {live[0][1]} awaits live on {live[0][0]}" if live and is_night(now, a.night) else "")
+    try:
+        free_mem = by_node(a.prometheus, "node_memory_MemAvailable_bytes")
+        pressure = by_node(a.prometheus, "rate(node_pressure_memory_waiting_seconds_total[5m])")
+    except Failed as e:
+        log(str(e))
+        free_mem, pressure = {}, {}
+    short: set[str] = set()
+    for h in sorted({s["host"] for s in slots if LIMITED & set(s["kinds"])}):
+        mem, psi = free_mem.get(h), pressure.get(h)
+        if mem is None or psi is None or mem < a.memory_floor * 2**30 or psi >= 0.2:
+            log(f"{h}: MemAvailable {'unknown' if mem is None else f'{mem / 2**30:.1f} GiB'}, memory pressure "
+                f"{'unknown' if psi is None else f'{psi:.2f}'}: no new implement or fix job this tick")
+            short.add(h)
+    slots = [{**s, "kinds": [k for k in s["kinds"] if k not in LIMITED]} if s["host"] in short else s for s in slots]
     plan_pace: float | None = None
     if a.plan_file:
         try:
@@ -1542,7 +1630,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops=drops, pace_held=held), time.monotonic()
+                            configured, drops=drops, merge_hold=merge_hold, pace_held=held), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")

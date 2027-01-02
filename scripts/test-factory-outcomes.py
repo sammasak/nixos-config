@@ -204,6 +204,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
+HOLD_METRICS = {"factory_hold_items", "factory_state_unlinked_items"}
 RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds", "factory_github_rate_used"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
@@ -581,6 +582,31 @@ def check_states(fo, exe):
         4: issue((12000, "epic"), (12000, "agent:pool-hold")),
         5: issue((30, "agent:pool-ready"), (20, "agent:pool-running")),
         6: issue((90, "agent:pool-running"))}.items()}
+    stranger = {"login": "someone"}
+    held = {n: (issue(*ev), comments) for n, ev, comments in (
+        (1, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims ended with no result")]),
+        (2, ((50, "agent:pool-hold"),), [(ME, "Unparsed: acer-swift-dev1"), (ME, "Hold triage: see below")]),
+        (3, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims"), (ME, "Blocked-by: #12")]),
+        (4, ((50, "needs-owner"), (50, "agent:pool-hold")), [(ME, "Held: 3 claims")]),
+        (5, ((50, "agent:pool-hold"),), [(ME, "Released, see Held: above")]),
+        (6, ((50, "agent:pool-hold"),), []),
+        (7, ((50, "agent:pool-ready"),), [(ME, "Held: 3 claims")]),
+        (8, ((50, "agent:pool-hold"),), [(ME, "Triage notes\nBlocked-by: #9")]),
+        (9, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims"), (stranger, "Unparsed: mine")]),
+        (10, ((50, "agent:pool-hold"),), [(stranger, "Held: 3 claims")]))}
+    nodes = fo.mine([{**i, "number": n, "author": ME, "comments": {"nodes": [{"author": a, "body": b} for a, b in cs]}}
+                     for n, (i, cs) in held.items()], "sammasak")
+    timelines = {n: fo.timeline(i, start, now) for n, (i, _) in held.items()}
+    closed = issue((50, "agent:pool-hold"))
+    closed["timelineItems"]["nodes"].append({"__typename": "ClosedEvent", "createdAt": ago(40)})
+    nodes.append({**closed, "number": 11, "author": ME, "comments": {"nodes": [{"author": ME, "body": "Held: x"}]}})
+    timelines[11] = fo.timeline(closed, start, now)
+    got = fo.hold_reasons("r", nodes, timelines)
+    want = {"r#1": "held", "r#2": "unparsed", "r#3": "blocked-by", "r#4": "needs-owner", "r#5": "none", "r#6": "none",
+            "r#8": "blocked-by", "r#9": "held", "r#10": "none"}
+    check(got == want, f"hold reasons: the class label first, else the newest Held:, Unparsed: or Blocked-by: line "
+          f"that starts a line of the owner's comments, a later line too, else none; an issue not on hold or closed "
+          f"has none ({got})")
     head = "a" * 40
 
     def pr(n, issue=None, merged=None, draft=False, created=30, comments=(), on_issue=()):
@@ -1256,17 +1282,23 @@ def check_run(exe, tmp, src, shas):
     rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock")
     prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
     seen = [prows.get(key("factory_state_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
-        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))]
-    check(rp.returncode == 0 and seen == [1, 0, 0], f"through the CLI, the mergeable 9 that GitHub now calls "
-          f"CONFLICTING is one fix item since this run, none mergeable ({seen}, {rp.stderr[-300:]})")
+        prows.get(key("factory_state_oldest_seconds", repo="paddock", state="fix"))] + [
+        prows.get(key("factory_state_unlinked_items", repo="paddock", state=s)) for s in ("fix", "mergeable")] + [
+        sum(v for k, v in prows.items() if k.startswith("factory_hold_items{")),
+        len([k for k in prows if k.startswith("factory_hold_items{")])]
+    check(rp.returncode == 0 and seen == [1, 0, 0, 1, 0, 0, 9], f"through the CLI, the mergeable 9 that GitHub now calls "
+          f"CONFLICTING is one fix item since this run, none mergeable; it links no issue, so it is one unlinked fix "
+          f"item; the ready issue puts nothing on hold, every hold reason written as 0 ({seen}, {rp.stderr[-300:]})")
     more = json.loads((tmp / "fx" / "paddock-issues-open.json").read_text())
     more["data"]["repository"]["issues"]["pageInfo"] = {"hasNextPage": True, "endCursor": "i1"}
     (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))
     rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock", "--max-pages", "1")
     prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
-    seen = [k for k in prows if k.startswith(("factory_repo_paused", "factory_pr_ready_timestamp_seconds"))]
+    seen = [k for k in prows if k.startswith(("factory_repo_paused", "factory_pr_ready_timestamp_seconds", "factory_hold_items",
+                                              "factory_state_unlinked_items"))]
     check(rp.returncode == 0 and not seen and prows.get(key("factory_outcomes_source_truncated", source="paddock-issues")) == 1,
-          f"issues cut short by the page cap leave the pause unknown: no paused series and no ready time ({seen}, {rp.stderr[-300:]})")
+          f"issues cut short by the page cap leave the pause unknown: no paused series, no ready time, no hold reason or"
+          f" unlinked count ({seen}, {rp.stderr[-300:]})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
                               key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi")]),
@@ -1275,7 +1307,7 @@ def check_run(exe, tmp, src, shas):
           f"a deployed merge with no Live: line and no Live-check pass is verified nowhere ({[k for k in rows if 'verified' in k]})")
     check_issues(rows)
     names = ("factory_state_items", "factory_state_oldest_seconds", "factory_state_breaches_total",
-             "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count")
+             "factory_state_dwell_seconds_sum", "factory_state_dwell_seconds_count", "factory_state_unlinked_items")
     states = ("ready", "running", "review", "fix", "mergeable", "merged_not_live", "hold")
     want = {key(n, repo="skills", state=s) for n in names for s in states} | {key("factory_unattended_merges_total", repo="skills")}
     want |= {key("factory_state_dwell_seconds_bucket", le=b, repo="skills", state=s) for b in LE for s in states}
@@ -1286,6 +1318,13 @@ def check_run(exe, tmp, src, shas):
           and "# TYPE factory_state_items gauge" in text and "# TYPE factory_state_dwell_seconds_bucket counter" in text,
           f"every state series for skills, read whole, none for nixos-config (its issues failed) or herman; skills' "
           f"long-ready #11 breaches; counters typed counter (extra {sorted(got - want)}, missing {sorted(want - got)})")
+
+    holds = {k: v for k, v in rows.items() if k.startswith("factory_hold_items{")}
+    reasons = ("epic", "question", "needs-owner", "blocked", "tracking", "held", "unparsed", "blocked-by", "none")
+    check(set(holds) == {key("factory_hold_items", reason=r, repo="skills") for r in reasons}
+          and sum(holds.values()) == rows.get(key("factory_state_items", repo="skills", state="hold")),
+          f"hold reasons only for skills, read whole, every reason written, summing to its hold items ({holds},"
+          f" {rows.get(key('factory_state_items', repo='skills', state='hold'))})")
 
     seeded, dwell = tmp / "dwell-state", tmp / "out" / "dwell.prom"
     seeded.mkdir()
@@ -1840,7 +1879,7 @@ def check_deadline(exe, tmp):
         rcs.append((r.returncode, r.stderr[-200:]))
         texts.append(out.read_text() if out.exists() else None)
     rows = series(texts[0] or "")
-    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS - RATE_METRICS
+    written = {k.split("{")[0] for k in rows} - MAIN_METRICS - BRANCH_METRICS - CYCLE_METRICS - RATE_METRICS - HOLD_METRICS
     own = {k for k in rows if k.startswith("factory_outcomes_")}
     want = {key(failed, source=s) for s in ("git", "prometheus", "nixos-config", "skills", "herman")} \
         | {key("factory_outcomes_source_truncated", source=s) for s in ("nixos-config", "skills")} \

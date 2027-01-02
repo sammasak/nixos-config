@@ -115,6 +115,10 @@ let
   storeName = f: builtins.substring 33 (-1) (baseNameOf f);
   filesIn = dir: lib.attrNames (lib.filterAttrs (_: t: t != "directory") (builtins.readDir dir));
   upstreamRules = filesIn ../modules/homelab/monitoring/rules/upstream;
+  alertLimits = import ../modules/homelab/monitoring/rules/limits { inherit lib; };
+  ruleYamls = lib.filter (lib.hasSuffix ".yaml") (
+    filesIn ../modules/homelab/monitoring/rules ++ map (f: "upstream/${f}") upstreamRules
+  );
   loadedNames = map storeName loadedRules;
   sharedRules = lib.intersectLists upstreamRules (filesIn ../modules/homelab/monitoring/rules);
   unloadedRules = lib.filter (
@@ -491,7 +495,10 @@ in
               route null alertname=SeedAlert severity=info node=acer-swift
               route ntfy alertname=NodeMemoryHighUtilization severity=warning node=acer-swift
               route ntfy alertname=HostBehindMain severity=warning team=homelab node=lenovo-21CB001PMX slot=agent1 check=dns
-              route ntfy-improvements alertname=FactorySlotStuck severity=warning team=shipping notify=improvements
+              slotStuck=$(yq -r '.groups[].rules[] | select(.alert == "FactorySlotStuck") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
+              route ntfy-coordinator alertname=FactorySlotStuck $slotStuck host=acer-swift state=stuck
+              gateRed=$(yq -r '.groups[].rules[] | select(.alert == "FlakeCheckRed") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/flake-check.yaml})
+              route ntfy-coordinator alertname=FlakeCheckRed $gateRed node=acer-swift
               route ntfy-improvements alertname=FactoryReadyUnclaimed severity=warning team=shipping notify=improvements
               pickStale=$(yq -r '.groups[].rules[] | select(.alert == "FactoryPickStale") | .labels | to_entries | .[] | .key + "=" + .value' ${../modules/homelab/monitoring/rules/factory.yaml})
               route ntfy-improvements alertname=FactoryPickStale $pickStale
@@ -572,11 +579,11 @@ in
                 exit 1
               }
               grafana=${lib.escapeShellArg black-pi.config.services.grafana.settings.server.root_url}
-              bad=$(grafana=$grafana yq -r '.groups[].rules[] | select(.alert // "" | test("^Factory"))
+              bad=$(grafana=$grafana yq -r '.groups[].rules[] | select((.alert // "" | test("^Factory")) or .labels.notify == "coordinator")
                 | select((.annotations.dashboard_url // "" | test("^" + strenv(grafana) + "/d/factory-(map|work-item)([?].*)?$") | not)
                   or (.annotations.next_action // "" | test("^(Coordinator|Picker|Owner): .*[.]$") | not)
                   or (.annotations.next_action | test("[{][{]")))
-                | .alert' ${../modules/homelab/monitoring/rules/factory.yaml})
+                | .alert' ${../modules/homelab/monitoring/rules/factory.yaml} ${../modules/homelab/monitoring/rules/flake-check.yaml})
               [ -z "$bad" ] || {
                 echo "monitoring-alert-routes: no dashboard_url on $grafana's factory pages, or no plain next_action naming who acts, on: $bad" >&2
                 exit 1
@@ -648,6 +655,9 @@ in
               cp -r ${../modules/homelab/monitoring/rules} rules
               chmod -R u+w rules
               cd rules
+              ${lib.concatMapStrings (
+                f: "cp ${alertLimits.file (../modules/homelab/monitoring/rules + "/${f}")} ${f}\n"
+              ) ruleYamls}
               cp ${homelabRules.file} homelab.yaml
               cp ${paddockRules.file} paddock.yaml
               cp ${(import ../modules/homelab/monitoring/rules/factory.nix { inherit lib; }).file} factory.yaml

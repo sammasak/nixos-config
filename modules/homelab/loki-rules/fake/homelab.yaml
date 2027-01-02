@@ -51,6 +51,19 @@ groups:
               | __error__=""
             [7d]
           ) by (node, gated)
+      - record: node_sha:flake_check_gate_failed:count7d
+        expr: |
+          sum by (node, sha) (
+            count_over_time(
+              {job="platform", kind="gate"}
+                | logfmt
+                | __error__=""
+                | mode="scheduled"
+                | result="fail"
+                | label_format node="{{ .host }}"
+              [7d]
+            )
+          )
       - record: node_sha:deploy_failed:count30m
         expr: |
           sum by (node, sha, reason) (

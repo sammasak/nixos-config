@@ -38,6 +38,27 @@ in
             FAIL= PROM="factory_github_rate_read_up 1\n"
             if ${run "github-rate"}; then echo "github-rate: passed on a partial reading" >&2; exit 1; fi
 
+            reasons= unlinked=
+            for r in epic question needs-owner blocked tracking held unparsed blocked-by none; do
+              reasons="$reasons""factory_hold_items{reason=\"$r\",repo=\"nixos-config\"} 0\n"
+            done
+            for s in ready running review fix mergeable merged_not_live hold; do
+              unlinked="$unlinked""factory_state_unlinked_items{repo=\"nixos-config\",state=\"$s\"} 0\n"
+            done
+            ran="factory_outcomes_last_run_timestamp_seconds $now\n"
+            rm work/calls
+            FAIL= PROM="$ran$reasons$unlinked"
+            ${run "hold-reasons"} || { echo "hold-reasons: failed though its producer wrote a good reading when started" >&2; exit 1; }
+            grep -qx " ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@lenovo sudo systemctl start factory-outcomes.service" work/calls
+            FAIL=1
+            if ${run "hold-reasons"}; then echo "hold-reasons: passed with its producer failing" >&2; exit 1; fi
+            FAIL= PROM="$ran''${reasons#*\\n}$unlinked"
+            if ${run "hold-reasons"}; then echo "hold-reasons: passed with a hold reason missing" >&2; exit 1; fi
+            PROM="$ran$reasons''${unlinked#*\\n}"
+            if ${run "hold-reasons"}; then echo "hold-reasons: passed with an unlinked state missing" >&2; exit 1; fi
+            PROM="factory_outcomes_last_run_timestamp_seconds $((now - 1000))\n$reasons$unlinked"
+            if ${run "hold-reasons"}; then echo "hold-reasons: passed on a stale run" >&2; exit 1; fi
+
             rm work/calls
             PROM="$plan" OUT=/var/lib/claude-plan-metrics/claude-plan.prom
             ${run "claude-plan"} || { echo "claude-plan: failed though its producer wrote a good reading when started" >&2; exit 1; }

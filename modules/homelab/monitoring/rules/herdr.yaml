@@ -3,8 +3,8 @@ groups:
     rules:
       - alert: HerdrPaneBlocked
         expr: |
-          max by (node, pane, name, harness) (herdr_pane_blocked_seconds{role="worker"}) > 600
-          or max by (node, pane, name, harness, role) (herdr_pane_blocked_seconds{role="viewer"}) > 7200
+          max by (node, pane, name, harness) (herdr_pane_blocked_seconds{role="worker"}) > @limit.HerdrPaneBlocked.worker@
+          or max by (node, pane, name, harness, role) (herdr_pane_blocked_seconds{role="viewer"}) > @limit.HerdrPaneBlocked.viewer@
         for: 1m
         labels:
           severity: warning

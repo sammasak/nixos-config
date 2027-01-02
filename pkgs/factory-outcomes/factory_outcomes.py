@@ -149,12 +149,15 @@ STATES = ("ready", "running", "hold", "parked")
 POOLS = {f"{POOL}{s}" for s in STATES}
 PAUSE = f"{POOL}pause"
 CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
+HELD = re.compile(r"^(Held|Unparsed|Blocked-by): ", re.MULTILINE)
+HOLD_REASONS = (*CLASSES, "held", "unparsed", "blocked-by", "none")
 ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number author { login } createdAt
+        comments(last: 10) { nodes { author { login } body } }
         timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
           pageInfo { hasNextPage }
           nodes {
@@ -229,6 +232,10 @@ METRICS = {
     "factory_role_tokens_24h": "Tokens of every harness session in the last 24 h by role: coordinator, pane or slot.",
     "factory_role_cost_usd_24h": "Estimated USD cost of every harness session in the last 24 h by role and host.",
     "factory_state_items": "Items in each state now.",
+    "factory_hold_items": "The hold items of factory_state_items by reason: the class label, else the kind of the "
+    "newest Held:, Unparsed: or Blocked-by: line of the owner's among the last 10 comments (an older hold's line "
+    "included), else none.",
+    "factory_state_unlinked_items": "Items in each state that are a pull request with no closing issue (repo!N).",
     "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
     "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
@@ -739,6 +746,20 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: 
     pushed = [epoch(n["commit"]["committedDate"]) for n in (pr.get("commits") or {}).get("nodes") or []
               if n["commit"]["oid"].lower() == head and n["commit"].get("committedDate")]
     return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)]), ""
+
+
+def hold_reason(issue: dict[str, Any], tl: Timeline) -> str:
+    """Why a held issue is held: its class label, else the kind of the newest Held:, Unparsed: or Blocked-by: line of
+    its last comments, else none."""
+    said = reversed([m for c in (issue.get("comments") or {}).get("nodes") or []
+                     for m in HELD.findall(c.get("body") or "")])
+    return tl.now[0] if tl.now[0] != "none" else next(said, "none").lower()
+
+
+def hold_reasons(repo: str, nodes: list[dict[str, Any]], timelines: dict[int, Timeline]) -> dict[str, str]:
+    """The reason of each open issue on hold, by its item key."""
+    return {f"{repo}#{i['number']}": hold_reason(i, tl) for i in nodes
+            if (tl := timelines.get(i["number"])) and tl.open and tl.now[1] == "hold"}
 
 
 def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, Any], tuple[str, float, str] | None]]
@@ -1323,6 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     staged = frozenset(h for h in deploys if (pathlib.Path(a.deploy_dir) / f"{h}.boot").exists())
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
+    why: dict[str, str] = {}
     read: set[str] = set()
     pulled: set[str] = set()
     for repo in a.repos.split(","):
@@ -1339,6 +1361,8 @@ def main(argv: list[str] | None = None) -> int:
             out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-issues")
             out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issue-timeline")
         held = None if timelines is None else paused(timelines, cut or capped)
+        if timelines is not None:
+            why |= hold_reasons(repo, found, timelines)
         if held is not None:
             out.add("factory_repo_paused", 1 if held else 0, repo=repo)
         try:
@@ -1374,6 +1398,9 @@ def main(argv: list[str] | None = None) -> int:
             ages = [now.timestamp() - it.since for it in current.values() if (it.repo, it.state) == (repo, s)]
             out.add("factory_state_items", len(ages), repo=repo, state=s)
             out.add("factory_state_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
+            out.add("factory_state_unlinked_items", sum(1 for k, it in current.items()
+                                                        if (it.repo, it.state) == (repo, s) and "!" in k),
+                    repo=repo, state=s)
             for name, counter in (("factory_state_breaches_total", "breaches"),
                                   ("factory_state_dwell_seconds_sum", "dwell_sum"),
                                   ("factory_state_dwell_seconds_count", "dwell_count")):
@@ -1381,6 +1408,9 @@ def main(argv: list[str] | None = None) -> int:
             for le in DWELL_LE:
                 n = state.counters.get(f"dwell_bucket\t{repo}\t{s}\t{le}", 0.0)
                 out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
+        holding = [why.get(k, "none") for k, it in current.items() if (it.repo, it.state) == (repo, "hold")]
+        for reason in HOLD_REASONS:
+            out.add("factory_hold_items", holding.count(reason), repo=repo, reason=reason)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
     for repo in a.repos.split(","):
         try:
