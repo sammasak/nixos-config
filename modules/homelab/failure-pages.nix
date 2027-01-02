@@ -4,6 +4,15 @@
   pkgs,
   ...
 }:
+let
+  inherit (config.sam.fleet) night;
+  atNight = url: ''
+    now=$(${pkgs.coreutils}/bin/date +%H:%M)
+    if [[ ! "$now" < ${night.start} ${
+      if night.start > night.end then "||" else "&&"
+    } "$now" < ${night.end} ]]; then url=${lib.escapeShellArg url}; fi
+  '';
+in
 {
   options.homelab.failurePages = lib.mkOption {
     type = lib.types.attrsOf (
@@ -22,6 +31,11 @@
             default = config.sam.fleet.pageUrl;
             defaultText = lib.literalExpression "config.sam.fleet.pageUrl";
             description = "ntfy topic URL the page posts to.";
+          };
+          nightUrl = lib.mkOption {
+            type = lib.types.nullOr (lib.types.strMatching "https?://.+");
+            default = null;
+            description = "ntfy topic URL the page posts to instead of `url` between sam.fleet.night's start and end; null posts to `url` at all hours.";
           };
         };
       }
@@ -49,7 +63,9 @@
             LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
           };
           script = ''
-            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "${page.message}" ${lib.escapeShellArg page.url}
+            url=${lib.escapeShellArg page.url}
+            ${lib.optionalString (page.nightUrl != null) (atNight page.nightUrl)}
+            ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "${page.message}" "$url"
           '';
         };
       }) config.homelab.failurePages

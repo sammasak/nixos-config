@@ -479,6 +479,26 @@ in
             touch state/acer-swift.sha
             failed
             [ "$pages" = 2 ] || { echo "deploy-units: a failure after a good deploy did not page"; exit 1; }
+            mkdir stub
+            cat > stub/date <<EOF
+            #!${pkgs.runtimeShell}
+            echo "\$NOW"
+            EOF
+            cat > stub/curl <<EOF
+            #!${pkgs.runtimeShell}
+            for a; do last=\$a; done
+            echo "\$last" > $PWD/posted
+            EOF
+            chmod +x stub/date stub/curl
+            posts() {
+              sed -E 's,/nix/store/[^ ]+/bin/(date|curl) ,\1 ,g' "$1" > page.sh
+              NOW=$2 PATH=$PWD/stub:$PATH bash page.sh
+              [ "$(cat posted)" = "$3" ] || { echo "deploy-units: $1 at $2 posted to $(cat posted), not $3"; exit 1; }
+            }
+            for page in ${pkgs.writeText "deploy-failed" c.systemd.services.deploy-acer-swift-failed.script} ${pkgs.writeText "reboot-pending" c.systemd.services.deploy-black-pi-reboot-pending.script}; do
+              for t in 02:00 ${c.sam.fleet.night.start} 08:29; do posts "$page" "$t" ${c.sam.fleet.improvementsUrl}; done
+              for t in 12:00 ${c.sam.fleet.night.end} 20:59; do posts "$page" "$t" ${c.sam.fleet.pageUrl}; done
+            done
             echo ok > $out
           '';
         deploy-units-seed-pi-before-builder =

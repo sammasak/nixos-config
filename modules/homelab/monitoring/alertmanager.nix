@@ -127,6 +127,27 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
+              receiver = "ntfy";
+              matchers = [
+                ''alertname =~ "NodeSystemdUnitFailed|DeployUnitStuck"''
+                ''name =~ "deploy-.+[.]service"''
+              ];
+              mute_time_intervals = [ "night" ];
+            }
+            {
+              receiver = "ntfy-coordinator";
+              matchers = [
+                ''alertname = "FactoryDeployBatchFailed"''
+                ''notify = "coordinator"''
+              ];
+              group_by = [
+                "alertname"
+                "node"
+                "sha"
+              ];
+              mute_time_intervals = [ "night" ];
+            }
+            {
               receiver = "ntfy-coordinator";
               matchers = [ ''notify = "coordinator"'' ];
               group_by = [
