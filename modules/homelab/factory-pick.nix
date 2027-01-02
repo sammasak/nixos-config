@@ -106,15 +106,32 @@ let
   ) config.sam.herdr.machines;
   inherit (config.homelab.factoryPick) hooks;
   inherit (lib.importJSON ../../pkgs/factory-machine/table.json) rows;
+  table = (import ../../flake-modules/hosts.nix).configurations.nixos;
+  needs = h: config.homelab.deployUnits.hosts.${h}.needs or [ ];
   deployNodes = lib.concatLists (
     lib.mapAttrsToList (h: t: [
       "--deploy-nodes"
-      "${h}=${
-        lib.concatStringsSep "," (
-          [ (t.hostDir or h) ] ++ (config.homelab.deployUnits.hosts.${h}.needs or [ ])
+      "${h}=${lib.concatStringsSep "," ([ (t.hostDir or h) ] ++ needs h)}"
+    ]) table
+  );
+  deployWindows = lib.concatLists (
+    lib.mapAttrsToList (
+      h: _:
+      lib.concatMap
+        (w: [
+          "--deploy-window"
+          "${h}=${lib.concatStringsSep "|" (lib.toList w)}"
+        ])
+        (
+          lib.optional (
+            config.systemd ? timers."deploy-${h}"
+          ) config.systemd.timers."deploy-${h}".timerConfig.OnCalendar
+          ++ lib.optional (
+            config.systemd ? timers.nix-builder-window
+            && lib.any (n: (table.${n}.hostDir or n) == config.sam.fleet.builder) (needs h)
+          ) config.systemd.timers.nix-builder-window.timerConfig.OnCalendar
         )
-      }"
-    ]) (import ../../flake-modules/hosts.nix).configurations.nixos
+    ) table
   );
   named = h: "${h.machine} ${h.from} -> ${h.to} (${h.unit})";
   offRow = lib.filter (
@@ -224,6 +241,7 @@ in
               (pkgs.writeText "factory-pick-hooks.json" (builtins.toJSON hooks))
             ]
             ++ deployNodes
+            ++ deployWindows
           );
         };
       };

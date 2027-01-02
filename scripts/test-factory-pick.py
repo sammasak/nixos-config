@@ -1218,13 +1218,16 @@ def check_wip(tmp):
     old, fresh = NOW_TS - 91 * 60, NOW_TS - 89 * 60
     up = {"acer-swift": 1, "black-pi": 1, "msi-ms7758": 0, LOCAL: 1}
     pi = ("--repo", "o/r", "--deploy-nodes", "black-pi=black-pi,msi-ms7758", "--deploy-nodes", f"lenovo={LOCAL}")
+    pi_hours = ("--deploy-window", "black-pi=*-*-* 09..19:02/15", "--deploy-window",
+                "black-pi=Mon-Fri 08:40|Sat,Sun 11:10|Mon-Fri 09..20:00|Sat,Sun 12..20:00")
+    acer_hours, sat = ("--deploy-window", "acer-swift=*-*-* 09..19:00/15"), 1798887720
     for what, wip, extra, now, want, logged in [
             ("awaiting live only on a host that is off", prom([("x", "1", "asus-b460m", 1)]), {}, NOW, picked,
              "delivery healthy: 0 awaiting live, oldest 0 min"),
             ("awaiting live 89 min on an up host", prom([("x", "1", "acer-swift", fresh)]), {}, NOW, picked,
              "delivery healthy: 1 awaiting live, oldest 89 min"),
             ("awaiting live 91 min on an up host", prom([("x", "1", "acer-swift", fresh), ("x", "2", "acer-swift", old)]),
-             {}, NOW, limited, "delivery unhealthy, x#2 awaits live on acer-swift for 91 min, over 90"),
+             {}, NOW, limited, "delivery unhealthy, x#2 awaits live on acer-swift for 91 min of its deploy hours, over 90"),
             ("awaiting live 91 min on black-pi while its builder msi is off", prom([("x", "1", "black-pi", old)]), {},
              NOW, picked, "delivery healthy: 0 awaiting live"),
             ("awaiting live 91 min on black-pi with its builder msi up", prom([("x", "1", "black-pi", old)]),
@@ -1238,6 +1241,22 @@ def check_wip(tmp):
             ("awaiting live 30 min at 23:00", prom([("x", "1", "acer-swift", NOW_TS + 10.5 * 3600)],
                                                    last=NOW_TS + 11 * 3600), {}, "2026-12-22T23:00:00+00:00", picked,
              "delivery healthy: 1 awaiting live, oldest 30 min"),
+            ("awaiting live 91 min on black-pi, msi up, before its builder window opens on Saturday",
+             prom([("x", "1", "black-pi", sat - 91 * 60)], last=sat), {"up": {**up, "msi-ms7758": 1}, "args": pi_hours},
+             "2027-01-02T11:02:00+00:00", picked, "delivery healthy: 1 awaiting live, oldest 91 min"),
+            ("awaiting live since Friday on black-pi, 91 min after its builder window opens",
+             prom([("x", "1", "black-pi", sat - 13 * 3600)], last=sat + 149 * 60),
+             {"up": {**up, "msi-ms7758": 1}, "args": pi_hours}, "2027-01-02T13:31:00+00:00", limited,
+             "x#1 awaits live on black-pi for 91 min of its deploy hours, over 90"),
+            ("awaiting live 91 min on acer at 23:00, after its deploy hours",
+             prom([("x", "1", "acer-swift", NOW_TS + 11 * 3600 - 91 * 60)], last=NOW_TS + 11 * 3600),
+             {"args": acer_hours}, "2026-12-22T23:00:00+00:00", picked, "delivery healthy: 1 awaiting live, oldest 91 min"),
+            ("awaiting live since 23:00 on acer, 89 min after its deploy hours open",
+             prom([("x", "1", "acer-swift", NOW_TS - 13 * 3600)], last=NOW_TS - 2 * 3600 + 29 * 60), {"args": acer_hours},
+             "2026-12-22T10:29:00+00:00", picked, "delivery healthy: 1 awaiting live, oldest 689 min"),
+            ("awaiting live since 23:00 on acer, 91 min after its deploy hours open",
+             prom([("x", "1", "acer-swift", NOW_TS - 13 * 3600)], last=NOW_TS - 2 * 3600 + 31 * 60), {"args": acer_hours},
+             "2026-12-22T10:31:00+00:00", limited, "x#1 awaits live on acer-swift for 91 min of its deploy hours"),
             ("up unread", prom(), {"up": "down"}, NOW, limited, "delivery unhealthy, up unknown"),
             ("missing", False, {}, NOW, limited, "delivery unhealthy, factory.prom unknown"),
             ("stale", prom(last=NOW_TS - 21 * 60), {}, NOW, limited, "is not within"),
@@ -1260,6 +1279,8 @@ def check_wip(tmp):
              "acer-swift: MemAvailable 8.0 GiB, memory pressure 0.20"),
             ("no MemAvailable series for acer", {"mem": {"msi-ms7758": 8 * 2**30}}, msi,
              "acer-swift: MemAvailable unknown"),
+            ("a MemAvailable series but no pressure series for acer", {"psi": {"msi-ms7758": 0}}, msi,
+             "acer-swift: MemAvailable 8.0 GiB, memory pressure unknown"),
             ("a failed pressure query", {"psi": "down"}, [("acer-swift-dev1", "o/r#8", "triage")],
              "msi-ms7758: MemAvailable unknown, memory pressure unknown"),
             ("both hosts with headroom", {}, [("acer-swift-dev1", "o/r#7", "implement"), ("msi-ms7758-dev2", "o/r#8", "triage")],
@@ -3449,6 +3470,11 @@ def check_unit(tmp, path, github_hosts):
     check({"black-pi=black-pi,msi-ms7758", f"lenovo={LOCAL}", "acer-swift=acer-swift"}
           <= {a for k, a in enumerate(argv) if k and argv[k - 1] == "--deploy-nodes"},
           f"the unit names each host's node and black-pi's builder msi as the nodes its deploy needs up ({argv})")
+    windows = [a for k, a in enumerate(argv) if k and argv[k - 1] == "--deploy-window"]
+    check({"acer-swift=*-*-* 09..19:00/15", "lenovo=*-*-* 09..19:07/15", "black-pi=*-*-* 09..19:02/15"} <= set(windows)
+          and len([w for w in windows if w.startswith("black-pi=")]) == 2,
+          f"the unit names each host's deploy timer hours and black-pi's builder window as the windows it deploys in "
+          f"({argv})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM
     argv[argv.index("--wip-file") + 1] = str(tmp / "factory.prom")

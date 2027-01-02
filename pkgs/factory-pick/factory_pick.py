@@ -38,9 +38,11 @@ commit (so the picker's own last merge is not yet counted), only when every file
 comment, the grade's Evidence: line quoted. An item labelled hotfix, or linked to one, goes first in every queue:
 triage, implement, review, fix, prove and merge. Delivery is unhealthy, and no implement or fix job starts, while
 factory.prom is unreadable, stale or has a failed source, while Prometheus' up is unread, or while a PR has awaited
-live longer than --live-bound on a host whose --deploy-nodes are all up (a live fail keeps it awaiting); a host that
-is off, or waits on a node that is off, holds nothing. A host whose MemAvailable is under --memory-floor, whose
-memory pressure rate is 0.2 or more, or whose either reading is missing gets no new implement or fix job. A head
+live longer than --live-bound on a host whose --deploy-nodes are all up, counted from the latest of its merge and the
+opening of each --deploy-window it is now inside (a live fail keeps it awaiting); a host that is off, outside a
+--deploy-window (its deploy timer's hours, black-pi's builder window) or waits on a node that is off holds nothing.
+A host whose MemAvailable is under --memory-floor, whose memory pressure rate is 0.2 or more, or whose either reading
+is missing gets no new implement or fix job. A head
 with no grade of its own whose parents, read by API, are a head graded 9 or more and a commit on main is proved first
 and then credited with that grade when its newest `Grade survives: <graded> -> <head>` comment (prove-pr.py's, after a
 clean merge of main) names both (rule 2, #2396). A slot whose guest has the
@@ -146,6 +148,8 @@ LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE
 AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\} (\S+)$',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
+CALENDAR = r"(\*-\*-\*|[A-Z][a-z]{2}(?:[-,][A-Z][a-z]{2})*) (\d\d|\*)(?:\.\.(\d\d))?:(\d\d)(?:/\d+)?(?::\d\d)?"
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
 SHELL = ("bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell {user}@{slot} "
          "/run/current-system/sw/bin/fish -l -c ")
@@ -509,14 +513,34 @@ def by_node(url: str, query: str) -> dict[str, float]:
         raise Failed(f"prometheus {url}: {query} ({e!r})") from e
 
 
+def opened(windows: list[str], now: datetime) -> float | None:
+    local, starts = now.astimezone(), [-math.inf]
+    for window in windows:
+        alts = []
+        for alt in window.split("|"):
+            days, first, last, minute = re.fullmatch(CALENDAR, alt).groups()
+            hi = 23 if first == "*" else int(last or first)
+            start = local.replace(hour=0 if first == "*" else int(first), minute=int(minute), second=0, microsecond=0)
+            if (days == "*-*-*" or any(DAYS.index(d[:3]) <= local.weekday() <= DAYS.index(d[-3:])
+                                       for d in days.split(","))) and start <= local and local.hour <= hi:
+                alts.append(start.timestamp())
+        if not alts:
+            return None
+        starts.append(min(alts))
+    return max(starts)
+
+
 def delivery(counted: tuple[list[tuple[str, str, float]], float] | None, up: dict[str, float] | None,
-             nodes: dict[str, list[str]], now: float, bound: float) -> tuple[str | None, list[tuple[str, str, float]]]:
+             nodes: dict[str, list[str]], windows: dict[str, list[str]], now: datetime,
+             bound: float) -> tuple[str | None, list[tuple[str, str, float]]]:
     if counted is None or up is None:
         return f"{'factory.prom' if counted is None else 'up'} unknown", []
     live = sorted((at, h, pr) for h, pr, at in counted[0] if all(up.get(n, 0) > 0 for n in nodes.get(h, [h])))
-    if live and now - live[0][0] > bound:
-        return f"{live[0][2]} awaits live on {live[0][1]} for {(now - live[0][0]) / 60:.0f} min, over " \
-               f"{bound / 60:.0f}", [(h, pr, at) for at, h, pr in live]
+    due = sorted((max(at, start), h, pr) for at, h, pr in live
+                 if (start := opened(windows.get(h, []), now)) is not None)
+    if due and now.timestamp() - due[0][0] > bound:
+        return f"{due[0][2]} awaits live on {due[0][1]} for {(now.timestamp() - due[0][0]) / 60:.0f} min of its " \
+               f"deploy hours, over {bound / 60:.0f}", [(h, pr, at) for at, h, pr in live]
     return None, [(h, pr, at) for at, h, pr in live]
 
 
@@ -1346,6 +1370,10 @@ def main() -> int:
     p.add_argument("--deploy-nodes", action="append", default=[], type=pattern(r"[\w.-]+=[\w.-]+(?:,[\w.-]+)*"),
                    help="HOST=NODE[,NODE...]: the Prometheus nodes HOST's deploy needs up; a host not named needs "
                         "itself")
+    p.add_argument("--deploy-window", action="append", default=[],
+                   type=pattern(rf"[\w.-]+={CALENDAR}(?:\|{CALENDAR})*"),
+                   help="HOST=CALENDAR[|CALENDAR...]: an OnCalendar HOST deploys in, such as its deploy timer's or its "
+                        "builder's window; each one named must hold, and a PR awaits live only from its opening")
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
@@ -1411,7 +1439,10 @@ def main() -> int:
         log(str(e))
         up = None
     nodes = {h: n.split(",") for h, n in (d.split("=", 1) for d in a.deploy_nodes)}
-    why, live = delivery(counted, up, nodes, now.timestamp(), a.live_bound * 60)
+    windows: dict[str, list[str]] = {}
+    for d in a.deploy_window:
+        windows.setdefault(d.split("=", 1)[0], []).append(d.split("=", 1)[1])
+    why, live = delivery(counted, up, nodes, windows, now, a.live_bound * 60)
     limited = why is not None
     if limited:
         log(f"delivery unhealthy, {why}: implement and fix skipped this tick")
