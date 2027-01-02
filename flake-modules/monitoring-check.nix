@@ -513,9 +513,10 @@ in
                 want=$1
                 shift
                 route "$want" "$@"
-                amtool config routes test --config.file="$configPath" --tree "$@" | grep -F "$(jq -r --arg r "$want" '.route.routes[]
-                  | select(.receiver == $r and .mute_time_intervals == ["night"] and (.matchers | length) == 2)
-                  | "{" + (.matchers | map(sub(" (?<op>=~?) "; .op)) | join(",")) + "}"' "$configPath")" > /dev/null || {
+                leaf=$(amtool config routes test --config.file="$configPath" --tree "$@" | grep -o '{[^ ]*}  receiver:' | sed 's/  receiver:$//') || true
+                [ -n "$leaf" ] && jq -e --arg leaf "$leaf" '[.route.routes[]
+                  | select("{" + (.matchers | map(sub(" (?<op>=~?) "; .op)) | join(",")) + "}" == $leaf)
+                  | select((.mute_time_intervals // []) | index("night") != null)] | length == 1' "$configPath" > /dev/null || {
                   echo "monitoring-alert-routes: $* reaches $want at night, not held until the night interval ends" >&2
                   exit 1
                 }
