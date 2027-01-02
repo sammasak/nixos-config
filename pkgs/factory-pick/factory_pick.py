@@ -9,27 +9,27 @@ proof whose prove-pr.py argv names a PR of a --repo that is no longer among the 
 when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
 of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
-tick; a nixos-config head whose proof passed on an older main gets `--carry <that main> --head <head>`, before any
-other PR of its hotfix rank (needs proof on new main, #2536),
-one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
-picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
-tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
-reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
-whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, inside a review claim
-whose comment id, slot and PR head the picker recorded in --reviews when it posted that claim, the slot one of --slots,
-the recorded head the grade's head and the PR's head (a moved head is due a new review), with no second Grade: inside
-that claim (a claim any other writer of the account posts counts for no merge; a missing or unreadable file or a record
-with no head counts none), with no grade
+tick; a head whose proof passed is not proved again on a newer main (#1195), except a nixos-config head whose
+`Live-check:` names moved, which gets `--carry <that main> --head <head>` before any other PR of its hotfix rank
+(#2536), one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2
+names the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR
+per repo a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments
+and its reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed
+`Done: PR #<n>`, whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more,
+inside a review claim whose comment id, slot and PR head the picker recorded in --reviews when it posted that
+claim, the slot one of --slots, the recorded head the grade's head and the PR's head (a moved head is due a new
+review), with no second Grade: inside that claim (a claim any other writer of the account posts counts for no merge; a
+missing or unreadable file or a record with no head counts none), with no grade
 under 9 on that head in or after its comment or in any of its PR reviews or review comments, with no review claim
 without a later Done: (any slot's, as closing reads it) or Timeout: of its slot (read again before the merge, #2397),
 with an Evidence: line naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in
 exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status
-on that head is success on the current main (a carry included) and names `hosts=n/m` with every host's toplevel
+on that head is success on whatever main it names (a carry included) and names `hosts=n/m` with every host's toplevel
 drvPath evaluated (#2352) and,
 unless every file is PROSE, ends `live=ok:<digest>` with the digest of the body's `Live-check:` names, read again
 before the merge (prove-pr found a check liveChecks declares on the tree for each host whose toplevel the PR changes,
-else `no live check`, #2427; a body whose names moved since a passing proof on the current main is proved once
-more on it), that
+else `no live check`, #2427; a body whose names moved since a passing proof is proved once
+more on the current main), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
 labelled agent:pool-pause, and, under the WIP limit or
@@ -741,7 +741,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not on_head:
             base = [g for g in graded if it.base and it.base.startswith(g[1])]
             if base and base[-1][0] >= 9 and it.repo in PROVEN:
-                if it.main not in proved_on(it):
+                if it.main not in proved_on(it) and not (it.proof and it.proof[0] == "success" and PROOF.fullmatch(
+                        it.proof[1]) and not it.proof[1].startswith("UNKNOWN")):
                     return "prove"
                 if it.proof is None:
                     log(f"{it.key}: an ungraded merge of main into a graded head, its proof on main {it.main[:12]} "
@@ -783,7 +784,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                          by.id < c.id < g[5] for c in claims if c.item is it) for g in graded) > 1),
                                     ("graded by a slot that implemented or fixed it",
                                      on_head[-1][4] in own(it) | ({made.slot} if made else set())),
-                                    ("needs proof on new main", passed and not fresh),
                                     ("no success proof", not passed), ("not mergeable", not it.current),
                                     ("its proof evaluated not every host's toplevel drvPath",
                                      passed and not (m and m.group(3) is not None and m.group(3) == m.group(4))),
@@ -804,9 +804,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 + ", ".join(why))
             if moved:
                 return "review"
-            relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
+            relive = bool(m and passed and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = (bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
+            proved = (passed or bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
                                                          and " failed=" in desc) and tries(it, "Prove")[it.main] < 2)
                       or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"

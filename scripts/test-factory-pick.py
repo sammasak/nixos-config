@@ -4,7 +4,7 @@ review and fix jobs, Pi slots first, --repo order, then oldest first; links, sto
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
-it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
+it, a passing proof kept when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
 A light-review slot reviews only skills PRs and nixos-config PRs whose files, read only for it, are all prose.
 The decision cases run the picker's main() in this process with an in-process fake subprocess.run; check_modes,
@@ -2167,10 +2167,9 @@ def check_prove(tmp):
           f"--apply runs one single proof and posts Prove: on its PR only ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
-    carried = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
-    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21", carried), pair[1]],
-          f"of two due PRs that each passed on an older main the oldest is carried alone, the other waits "
-          f"({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == [] and "needs proof on new main" not in r.err,
+          f"two PRs that each passed on an older main are proved again neither alone nor carried ({steps(r)}, "
+          f"{r.err[-300:]})")
     heads = [f"{n:02d}" * 20 for n in range(31, 36)]
 
     def five(order, carry=None):
@@ -2195,8 +2194,8 @@ def check_prove(tmp):
     check(r.rc == 0 and steps(r) == alone(22) and "left out" not in r.err,
           f"of five due PRs the one graded first is proved alone, the others wait unlogged ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == alone(24, f"--carry {OLD_MAIN[:12]} --head {heads[3]} "),
-          f"a head that passed on an older main is carried before older graded PRs, which wait "
+    check(r.rc == 0 and steps(r) == alone(21),
+          f"a head that passed on an older main is not proved again, the first graded of the others is "
           f"({steps(r)}, {r.err[-300:]})")
     held = five((2, 1, 3, 4, 5))
     held["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
@@ -2224,20 +2223,21 @@ def check_prove(tmp):
     side = five((1, 2, 3, 4, 5), carry=3)
     side["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
     r = run(tmp, side, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and [x[1] for x in steps(r)] == [f"{repo}#24", f"{repo}#24"] and "left out" not in r.err,
-          f"a carry tick logs no PR as left out ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#22: left out" in r.err
+          and f"{repo}#24: left out" not in r.err,
+          f"a head that passed on an older main is not due and not logged as left out ({steps(r)}, {r.err[-300:]})")
     held = five((1, 2, 3, 4, 5), carry=3)
     held["files"] = {f"{repo}#24": [{"filename": "secrets/x.yaml"}]}
     r = run(tmp, held, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" in r.err,
-          f"a carried head the picker may not merge does not go before the mergeable PRs ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" not in r.err,
+          f"a protected head that passed on an older main is not proved again ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
     check(r.rc == 0 and steps(r) == alone(21),
           f"without --merge nothing is carried and the first graded is proved alone ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
         "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
-          f"one due PR alone keeps its carry ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == [],
+          f"one PR that passed on an older main is not proved again ({steps(r)}, {r.err[-300:]})")
     herman = "sammasak/herman"
     mixed = two()
     mixed["issues"][herman] = [issue(30, 1, "agent:pool-running")]
@@ -2650,7 +2650,6 @@ def check_merge(tmp):
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
-            ("a proof on an older main", ready(statuses=[status(main=OLD_MAIN)]), None, "needs proof on new main"),
             ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
             ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
              "no success proof"),
@@ -2737,8 +2736,6 @@ def check_merge(tmp):
              "WIP-limited"),
             ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None, "GitHub reports a conflict"),
             ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None, "GitHub reports a conflict"),
-            ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]),
-             None, "needs proof on new main"),
             ("a PR whose mergeability GitHub has not computed", ready(pr={"mergeable": None}), None, "not computed"),
             ("a draft PR", ready(pr={"draft": True}), None, "not mergeable"),
             ("a PR whose single read shows another head",
@@ -2759,27 +2756,35 @@ def check_merge(tmp):
                   p for p in r.plan if p.get("job") == "merge"] and (why in r.err if why else "graded" not in r.err),
               f"{what} is not merged, rc 0, refused for {why or 'its grade, link or labels'} ({r.rc}, {r.merges()}, "
               f"{r.plan}, {r.err[-200:]})")
-    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
     old = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]
     retried = [*old, *(comment(91 + i, f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}")
                        for i, w in enumerate(("Prove", "Prove-retry")))]
-    r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=retried, pr={"mergeable_state": "behind"}),
-            slots=[slot("dev1")], args=args)
-    check(r.rc == 0 and not r.merges() and r.herdrwrites()[-1][-1] == PROVE_CMD,
-          f"a carry that found another proof running on its host is proved in full on the retry ({r.herdrwrites()}, "
-          f"{r.err[-300:]})")
-    r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=old, pr={"mergeable_state": "behind"}),
-            slots=[slot("dev1")], args=args)
-    check(r.rc == 0 and not r.merges() and r.claims() == [("acer-swift-prove", f"{MERGE_REPO}#21", "prove")]
-          and r.herdrwrites()[-1][-1] == carry and "needs proof on new main" in r.err
-          and r.ghwrites() == [("POST", f"repos/{MERGE_REPO}/issues/21/comments",
-                                f"body=Prove: acer-swift (head {HEAD})\nMain: {MAIN}")],
-          f"main moved from the proof's main and the graded head is behind: needs proof on new main, one prove job "
-          f"carrying that proof, no review, fix or re-grade and nothing asks for a main merge ({r.claims()}, "
-          f"{r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    for what, statuses, comments in [("a success on an older main", [status(main=OLD_MAIN)], old),
+                                     ("a success on an older main after a retry on the current main",
+                                      [status(main=OLD_MAIN)], retried),
+                                     ("a success carried from another main onto an older main",
+                                      [status(main=OLD_MAIN, src=MAIN)], old)]:
+        r = go(ready(statuses=statuses, comments=comments, pr={"mergeable_state": "behind"}))
+        check(r.rc == 0 and r.merges() == [merge] and not r.herdrwrites()
+              and not any(p.get("job") == "prove" for p in r.plan)
+              and "needs proof on new main" not in r.err and len(r.ghwrites()) == 1
+              and r.ghwrites()[0][2].startswith("body=Picker merge"),
+              f"{what} that GitHub calls mergeable is merged with no new proof and no Prove: or Prove-retry: "
+              f"({r.merges()}, {r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    left = ready(statuses=[status(main=OLD_MAIN)], comments=old, files=("docs/x.md", "flake.lock"))
+    r = go(left)
+    check(r.rc == 0 and not r.merges() and not r.herdrwrites() and not r.ghwrites() and "a protected file" in r.err
+          and "needs proof on new main" not in r.err,
+          f"a protected PR with a success on an older main is left to the coordinator, not proved again and not "
+          f"refused for a new main ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    late = [*old, *reviewed(comment(95, f"Grade: 8/10 (head {HEAD})\nEvidence: x -> y"))]
+    for what, w in [("a later grade under 9", ready(statuses=[status(main=OLD_MAIN)], comments=late)),
+                    ("no success status", ready(statuses=[], comments=old))]:
+        r = go(w)
+        check(r.rc == 0 and not r.merges(), f"{what} on a head behind main is not merged ({r.merges()}, {r.err[-300:]})")
     for what, statuses, comments in [
             ("a passing proof on the older main", [status(main=OLD_MAIN)],
-             [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             reviewed(comment(1, f"Grade: 9/10 (head {HEAD})"))),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
             ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
             ("a failed= proof on the current main", [status("failure", failed="fleet-contract-source")], old),
@@ -2810,14 +2815,18 @@ def check_merge(tmp):
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
           f"a proof carried onto the current main merges a head still behind main, with no re-grade, and the merge "
           f"comment names the carry ({r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
-    for what, pr, why in [("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict"),
-                          ("GitHub calls it dirty", {"mergeable_state": "dirty"}, "GitHub reports a conflict")]:
-        r = run(tmp, ready(pr=pr), slots=[slot("dev1")], args=args[:-1])
+    for what, pr, why, statuses in [
+            ("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict", None),
+            ("GitHub calls it dirty", {"mergeable_state": "dirty"}, "GitHub reports a conflict", None),
+            ("GitHub reports a conflict on a success on an older main", {"mergeable": False},
+             "GitHub reports a conflict", [status(main=OLD_MAIN)])]:
+        r = run(tmp, ready(pr=pr, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
         check(not r.merges() and r.claims() == [("acer-swift-dev1", f"{MERGE_REPO}#21", "fix")] and why in r.err,
               f"{what}: refused as a conflict and handed to a fix ({r.claims()}, {r.err[-300:]})")
-    for what, statuses in [("with a proof", None), ("with no proof", [])]:
-        r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
-        check(r.plan == [] and "not computed" in r.err,
+    for what, statuses in [("with a proof", None), ("with no proof", []),
+                           ("with a success on an older main", [status(main=OLD_MAIN)])]:
+        r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args)
+        check(r.plan == [] and not r.ghwrites() and not r.herdrwrites() and "not computed" in r.err,
               f"GitHub's mergeable still null {what}: unknown, no merge and no job this tick ({r.plan}, {r.err[-200:]})")
     issues, labels = f"repos/{MERGE_REPO}/issues/20", [{"name": "bug"}]
     for what, moved in [
@@ -2912,15 +2921,18 @@ def check_merge(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
           f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
     older = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
-    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
-    for what, st, want in [("a passing", status(main=OLD_MAIN), carry),
-                           ("a failed", status("failure", main=OLD_MAIN), PROVE_CMD),
-                           ("an UNKNOWN", status(main=OLD_MAIN, unknown=True), PROVE_CMD)]:
+    r = run(tmp, merged_main([*graded_old, older], statuses=[status(main=OLD_MAIN)]),
+            slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and r.claims() == review_claim and not any(p.get("job") == "prove" for p in r.plan),
+          f"an ungraded merge head with a passing proof on an older main and no Grade survives: is reviewed, not "
+          f"proved again ({r.plan}, {r.err[-300:]})")
+    for what, st in [("a failed", status("failure", main=OLD_MAIN)),
+                     ("an UNKNOWN", status(main=OLD_MAIN, unknown=True))]:
         r = run(tmp, merged_main([*graded_old, older], statuses=[st]), slots=[REVIEWER, slot("pi1", ["review"])],
                 args=args[:-1])
-        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [want],
-              f"an ungraded merge head with {what} proof on an older main is proved "
-              f"{'by its carry' if want == carry else 'in full, never carried'} ({r.plan}, {r.err[-300:]})")
+        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [PROVE_CMD],
+              f"an ungraded merge head with {what} proof on an older main is proved in full, never carried "
+              f"({r.plan}, {r.err[-300:]})")
     r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
             args=args[:-1])
     check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
