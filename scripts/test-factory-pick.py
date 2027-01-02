@@ -3649,7 +3649,7 @@ def check_unit(tmp, path, github_hosts):
           <= {a for k, a in enumerate(argv) if k and argv[k - 1] == "--deploy-nodes"},
           f"the unit names each host's node and black-pi's builder msi as the nodes its deploy needs up ({argv})")
     windows = [a for k, a in enumerate(argv) if k and argv[k - 1] == "--deploy-window"]
-    check({"acer-swift=*-*-* 09..19:00/15", "lenovo=*-*-* 09..19:07/15", "black-pi=*-*-* 09..19:02/15"} <= set(windows)
+    check({"acer-swift=*-*-* *:00/15", "lenovo=*-*-* *:07/15", "black-pi=*-*-* *:02/15"} <= set(windows)
           and len([w for w in windows if w.startswith("black-pi=")]) == 2,
           f"the unit names each host's deploy timer hours and black-pi's builder window as the windows it deploys in "
           f"({argv})")
