@@ -9,27 +9,27 @@ proof whose prove-pr.py argv names a PR of a --repo that is no longer among the 
 when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
 of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
-tick; a nixos-config head whose proof passed on an older main gets `--carry <that main> --head <head>`, before any
-other PR of its hotfix rank (needs proof on new main, #2536),
-one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
-picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
-tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
-reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
-whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, inside a review claim
-whose comment id, slot and PR head the picker recorded in --reviews when it posted that claim, the slot one of --slots,
-the recorded head the grade's head and the PR's head (a moved head is due a new review), with no second Grade: inside
-that claim (a claim any other writer of the account posts counts for no merge; a missing or unreadable file or a record
-with no head counts none), with no grade
+tick; a head whose proof passed is not proved again on a newer main (#1195), except a nixos-config head whose
+`Live-check:` names moved, which gets `--carry <that main> --head <head>` before any other PR of its hotfix rank
+(#2536), one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2
+names the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR
+per repo a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments
+and its reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed
+`Done: PR #<n>`, whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more,
+inside a review claim whose comment id, slot and PR head the picker recorded in --reviews when it posted that
+claim, the slot one of --slots, the recorded head the grade's head and the PR's head (a moved head is due a new
+review), with no second Grade: inside that claim (a claim any other writer of the account posts counts for no merge; a
+missing or unreadable file or a record with no head counts none), with no grade
 under 9 on that head in or after its comment or in any of its PR reviews or review comments, with no review claim
 without a later Done: (any slot's, as closing reads it) or Timeout: of its slot (read again before the merge, #2397),
 with an Evidence: line naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in
 exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status
-on that head is success on the current main (a carry included) and names `hosts=n/m` with every host's toplevel
+on that head is success on whatever main it names (a carry included) and names `hosts=n/m` with every host's toplevel
 drvPath evaluated (#2352) and,
 unless every file is PROSE, ends `live=ok:<digest>` with the digest of the body's `Live-check:` names, read again
 before the merge (prove-pr found a check liveChecks declares on the tree for each host whose toplevel the PR changes,
-else `no live check`, #2427; a body whose names moved since a passing proof on the current main is proved once
-more on it), that
+else `no live check`, #2427; a body whose names moved since a passing proof is proved once
+more on the current main), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
 labelled agent:pool-pause, and, under the WIP limit or
@@ -72,6 +72,8 @@ POOL = "agent:pool-"
 READY, RUNNING, PARKED, HOLD = "agent:pool-ready", "agent:pool-running", "agent:pool-parked", "agent:pool-hold"
 MANUAL = "agent:no-auto-merge"
 PAUSE = "agent:pool-pause"
+POOLS = {READY, RUNNING, PARKED, HOLD, PAUSE}
+DROPS = ("closing_grammar", "unknown_pool_label", "swallowed_failed")
 HOTFIX = "hotfix"
 STOP = {HOLD, PARKED, "epic", "question", "needs-owner", "blocked", "tracking", "duplicate", "wontfix"}
 LIMITED = {"implement", "fix"}
@@ -91,11 +93,12 @@ BACKGROUND = "Background work is running"
 SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic"
 STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 RECORDS_MAX, RECORDS_PER_PR = 1 << 20, 20
+COMMENTS_MAX = 16 << 20
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
 GRADE = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.MULTILINE)
-EVIDENCE = re.compile(r"^Evidence: (?:\S[^\n]*?[ \t]*(?:->|→|:)[ \t]+\S|[^\n]*?`[^`\n]+`[ \t]+rc=\d)", re.MULTILINE)
+EVIDENCE = re.compile(r"^Evidence: (?:\S[^\n]*?[ \t]*(?:->|→|:)[ \t]+\S|[^\n]*?`[^`\n]+`[^\n]*?\brc=\d)", re.MULTILINE)
 SURVIVES = re.compile(r"Grade survives: ([0-9a-f]{40}) -> ([0-9a-f]{40})")
 SIGNED = re.compile(r"\n\n-- \S+$")
 PROOF = re.compile(r"(?:UNKNOWN )?main=([0-9a-f]{12}) (?:from=([0-9a-f]{12}) )?tree=[0-9a-f]{12} [0-9]+s"
@@ -222,7 +225,11 @@ def log(msg: str) -> None:
     print(f"factory-pick: {msg}", file=sys.stderr)
 
 
+GH_CALLS = [0]
+
+
 def run(argv: list[str], timeout: int = 20) -> str:
+    GH_CALLS[0] += argv[0] == "gh"
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -248,6 +255,35 @@ def gh_list(path: str) -> list[dict[str, Any]]:
     if not isinstance(got, list) or not all(isinstance(i, dict) for i in got):
         raise Failed(f"gh api {path}: not a list of objects")
     return got
+
+
+@dataclass
+class Comments:
+    old: dict[str, list[Any]] = field(default_factory=dict)
+    new: dict[str, list[Any]] = field(default_factory=dict)
+    reads: int = 0
+
+    def of(self, repo: str, number: int, key: list[Any] | None) -> list[list[Any]]:
+        k = f"{repo}#{number}"
+        if key is not None and (hit := self.old.get(k)) is not None and hit[0] == key:
+            self.new[k] = hit
+            return list(hit[1])
+        self.reads += 1
+        rows = [[int(c["id"]), str(c.get("body") or ""), str(c["created_at"])]
+                for c in gh_list(f"repos/{repo}/issues/{number}/comments?per_page=100") if author(c) == AUTHOR]
+        if key is not None:
+            self.new[k] = [key, rows]
+        return rows
+
+
+def key_of(r: dict[str, Any]) -> list[Any] | None:
+    u, n = r.get("updated_at"), r.get("comments")
+    return [u, n] if isinstance(u, str) and type(n) is int else None
+
+
+def fill(it: Item, rows: list[list[Any]]) -> None:
+    it.comments = [(int(i), str(b)) for i, b, _ in rows]
+    it.times = {int(i): datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp() for i, _, t in rows}
 
 
 def author(raw: Any) -> Any:
@@ -311,8 +347,11 @@ def main_sha(repo: str) -> tuple[str, float]:
                                                    ).timestamp()
 
 
-def read(repo: str, light: bool = False) -> list[Item]:
-    raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
+def read(repo: str, light: bool = False, cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
+    listed = gh_list(f"repos/{repo}/issues?state=open&per_page=100")
+    keys = {r.get("number"): key_of(r) for r in listed}
+    raw = [r for r in listed if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
     main: tuple[str, float] | None = None
@@ -324,10 +363,7 @@ def read(repo: str, light: bool = False) -> list[Item]:
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
                                   str(r.get("body") or "")))
         for it in items:
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100") if author(c) == AUTHOR]
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, cache.of(repo, it.number, keys.get(it.number)))
             good = [h for _, b in it.comments for g, h in GRADE.findall(b) if int(g) >= 9]
             if it.pr and repo in PROVEN and re.fullmatch("[0-9a-f]{40}", it.sha) and good:
                 try:
@@ -369,24 +405,22 @@ def read(repo: str, light: bool = False) -> list[Item]:
     return items
 
 
-def read_ended(repo: str, sids: set[str]) -> list[Item]:
+def read_ended(repo: str, sids: set[str], cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
     raw = parse(["gh", "api", f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page=30"])
     out: list[Item] = []
     if not isinstance(raw, list):
         raise Failed(f"gh api repos/{repo}/issues?state=closed: not a list")
     try:
         for r in (r for r in raw if isinstance(r, dict) and author(r) == AUTHOR):
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{r['number']}/comments?per_page=100")
-                    if author(c) == AUTHOR]
-            if not {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & sids:
+            mine = cache.of(repo, int(r["number"]), key_of(r))
+            if not {m.group(1) for _, b, _ in mine if (m := CLAIM.fullmatch(str(b)))} & sids:
                 continue
             pr = "pull_request" in r
             ref = str(parse(["gh", "api", f"repos/{repo}/pulls/{r['number']}"])["head"]["ref"]) if pr else ""
             it = Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]}, pr, ref,
                       "", str(r.get("body") or ""))
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, mine)
             out.append(it)
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: a closed item or comment without its fields ({e})") from e
@@ -527,16 +561,43 @@ def save_records(path: pathlib.Path, records: dict[str, list[list[Any]]]) -> Non
     os.replace(tmp, path)
 
 
+def load_comments(path: pathlib.Path | None) -> dict[str, list[Any]]:
+    if path is None:
+        return {}
+    try:
+        if path.stat().st_size > COMMENTS_MAX:
+            raise ValueError(f"over {COMMENTS_MAX} bytes")
+        got = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(got, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) and len(v) == 2 and isinstance(v[0], list)
+                and len(v[0]) == 2 and isinstance(v[0][0], str) and type(v[0][1]) is int and isinstance(v[1], list)
+                and all(isinstance(c, list) and len(c) == 3 and type(c[0]) is int and isinstance(c[1], str)
+                        and isinstance(c[2], str) and datetime.fromisoformat(c[2].replace("Z", "+00:00"))
+                        for c in v[1]) for k, v in got.items()):
+            raise ValueError("not the expected shape")
+    except (OSError, ValueError, RecursionError) as e:
+        log(f"{path}: {e!r}; every comment is read this pass")
+        return {}
+    out: dict[str, list[Any]] = got
+    return out
+
+
+def save_comments(path: pathlib.Path, entries: dict[str, list[Any]]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(dict(sorted(entries.items()))), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def windowed(s: Step, now: datetime) -> Step | None:
-    w = s.get("window")
-    if not w:
+    if not (w := s.get("window")):
         return s
     local = now.astimezone()
-    wake, off = (int(w[k][:2]) * 60 + int(w[k][3:]) for k in ("wake", "off"))
-    left = (off - wake) % 1440 - (since := (local.hour * 60 + local.minute - wake) % 1440)
-    if (local - timedelta(minutes=since)).isoweekday() not in w["days"] or since < WAKE_MIN or left <= OFF_MIN:
-        return None
-    return {**s, "kinds": []} if left * 60 < TIMEOUT else s
+    for x in w if isinstance(w, list) else [w]:
+        wake, off = (int(x[k][:2]) * 60 + int(x[k][3:]) for k in ("wake", "off"))
+        left = (off - wake) % 1440 - (since := (local.hour * 60 + local.minute - wake) % 1440)
+        if (local - timedelta(minutes=since)).isoweekday() in x["days"] and since >= WAKE_MIN and left > OFF_MIN:
+            return {**s, "kinds": []} if left * 60 < TIMEOUT else s
+    return None
 
 
 def marked(it: Item, c: Claim, kinds: tuple[str, ...] = ("Freed", "Stuck")) -> int:
@@ -601,7 +662,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None) -> list[list[Step]]:
+         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]]) -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -620,6 +681,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
     busy = {f"{s['host']}-{s['slot']}" for s in slots
             if s["host"] not in hosts or hosts[s["host"]].runs.get(s["slot"])
             or (locked or {}).get((s["host"], s["slot"]))}
+
+    def drop(kind: str, what: str, text: str) -> None:
+        drops.setdefault(kind, {}).setdefault(what, text)
 
     def expired(c: Claim) -> bool:
         return (c.job in LIMITED or c.slot not in busy) and c.slot in named and named[c.slot]["host"] in hosts \
@@ -678,7 +742,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             said = closing(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
             try:
                 got = close(c, math.inf if last else mine[k + 1].id, linked.get(it.key))
-            except Failed:
+            except Failed as e:
+                drop("swallowed_failed", f"{it.key}@{c.id}", str(e))
                 got = None
             if got is None:
                 if not (last and (c.slot in busy or c.slot not in named) and not expired(c)):
@@ -719,6 +784,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 return "ready"
             if not any(lb.startswith(POOL) for lb in it.labels):
                 return "triage"
+            if not {lb for lb in it.labels if lb.startswith(POOL)} & POOLS:
+                drop("unknown_pool_label", it.key, " ".join(sorted(it.labels)))
             return "implement" if READY in it.labels else None
         if it.key not in linked:
             return None
@@ -729,7 +796,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not on_head:
             base = [g for g in graded if it.base and it.base.startswith(g[1])]
             if base and base[-1][0] >= 9 and it.repo in PROVEN:
-                if it.main not in proved_on(it):
+                if it.main not in proved_on(it) and not (it.proof and it.proof[0] == "success" and PROOF.fullmatch(
+                        it.proof[1]) and not it.proof[1].startswith("UNKNOWN")):
                     return "prove"
                 if it.proof is None:
                     log(f"{it.key}: an ungraded merge of main into a graded head, its proof on main {it.main[:12]} "
@@ -771,7 +839,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                          by.id < c.id < g[5] for c in claims if c.item is it) for g in graded) > 1),
                                     ("graded by a slot that implemented or fixed it",
                                      on_head[-1][4] in own(it) | ({made.slot} if made else set())),
-                                    ("needs proof on new main", passed and not fresh),
                                     ("no success proof", not passed), ("not mergeable", not it.current),
                                     ("its proof evaluated not every host's toplevel drvPath",
                                      passed and not (m and m.group(3) is not None and m.group(3) == m.group(4))),
@@ -792,9 +859,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 + ", ".join(why))
             if moved:
                 return "review"
-            relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
+            relive = bool(m and passed and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = (bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
+            proved = (passed or bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
                                                          and " failed=" in desc) and tries(it, "Prove")[it.main] < 2)
                       or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"
@@ -832,6 +899,7 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
             bad.add(it.key)
             if c is None:
                 continue
+            drop("closing_grammar", f"{it.key}@{c.id}", str(e))
             ctx = {"slot": c.slot, "job": "unparsed", "item": it.key}
             unparsed = {**ctx, "do": "comment", "body": f"Unparsed: {c.slot}"}
             steps: list[Step] = [] if marked(it, c, ("Unparsed",)) else [unparsed]
@@ -1290,15 +1358,15 @@ def stamp(path: str, rc: int, seconds: float) -> None:
 
 
 def main() -> int:
-    started = time.monotonic()
+    started, GH_CALLS[0] = time.monotonic(), 0
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
     mode.add_argument("--apply", action="store_true", help="perform them")
     p.add_argument("--repo", action="append", required=True, type=pattern(r"[\w.-]+/[\w.-]+"), help="owner/name")
     p.add_argument("--slots", required=True,
-                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off) is read from 15 min "
-                        "after wake to 30 min before off, and gets no new job in the 90 min before off")
+                   help="JSON list of {host, slot, kinds, window}; a window slot (days, wake, off, or a list) is read "
+                        "from 15 min after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
                    help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
@@ -1314,12 +1382,27 @@ def main() -> int:
     p.add_argument("--now", type=datetime.fromisoformat, default=None, help="ISO time, for tests")
     p.add_argument("--transitions", type=pathlib.Path, default=None,
                    help="a node-exporter textfile counting the transitions this pass made")
+    p.add_argument("--hooks", type=pathlib.Path, default=None,
+                   help="JSON list of {machine, from, to, unit}: the user unit each matching transition starts")
     a = p.parse_args()
     here = pathlib.Path(__file__).resolve().parent
     sys.path[:0] = [str(here), str(here.parent / "factory-machine")]
     import factory_machine
     now = a.now or datetime.now().astimezone()
     rc = 0
+    cached = a.reviews.with_name("comments.json") if a.reviews else None
+    cache = Comments(load_comments(cached))
+    hooks: list[dict[str, str]] = []
+    try:
+        loaded = json.loads(a.hooks.read_text()) if a.hooks else []
+        if not isinstance(loaded, list) or not all(
+                isinstance(h, dict) and sorted(h) == ["from", "machine", "to", "unit"]
+                and all(isinstance(v, str) for v in h.values()) for h in loaded):
+            raise ValueError("not a list of {machine, from, to, unit} strings")
+        hooks = loaded
+    except (OSError, ValueError) as e:
+        log(f"--hooks {a.hooks}: {e}; no hook starts this pass")
+        rc = 1
     try:
         with open(a.slots, encoding="utf-8") as f:
             listed: list[dict[str, Any]] = json.load(f)
@@ -1330,7 +1413,7 @@ def main() -> int:
         read_ok: set[str] = set()
         for repo in a.repo:
             try:
-                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed)))
+                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed), cache))
                 read_ok.add(repo)
             except Failed as e:
                 log(f"{e}; {repo} skipped this tick")
@@ -1338,7 +1421,7 @@ def main() -> int:
             raise Failed("no --repo could be read")
         items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        log(f"{e}; pass stopped")
+        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls, {cache.reads} comment reads")
         return 1
     hosts: dict[str, Host] = {}
     for name in names:
@@ -1378,11 +1461,17 @@ def main() -> int:
     ended: list[Item] = []
     for repo in a.repo if left else []:
         try:
-            ended += read_ended(repo, left)
+            ended += read_ended(repo, left, cache)
         except Failed as e:
             log(f"{e}; no leftover work dir is freed this tick")
             ended = []
             break
+    if a.apply and cached:
+        try:
+            save_comments(cached, {**{k: v for k, v in cache.old.items() if k.rpartition("#")[0] not in read_ok},
+                                   **cache.new})
+        except OSError as e:
+            log(f"{cached}: comments not saved ({e!r})")
     dispatched = load_records(a.reviews)
     if dispatched is None:
         log(f"{a.reviews} is unreadable or over {RECORDS_MAX} bytes: no review counts for a merge this tick, "
@@ -1396,9 +1485,16 @@ def main() -> int:
             except OSError as e:
                 log(f"{a.reviews}: records of closed PRs not pruned ({e!r})")
             dispatched = kept
+    drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured), time.monotonic()
+                            configured, drops=drops), time.monotonic()
+    for kind, seen in drops.items():
+        what, text = next(iter(seen.items()))
+        log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
+    if a.apply and drops:
+        factory_machine.unmatched("work-item", {k: len(drops.get(k, {})) for k in DROPS}, by="picker",
+                                  prom=a.transitions)
     for steps in groups:
         if a.apply and time.monotonic() - applying > DEADLINE:
             log(f"past the {DEADLINE} s deadline, the remaining groups left to the next tick")
@@ -1413,12 +1509,13 @@ def main() -> int:
                     rc = rc if isinstance(e, (Stuck, Waits)) else 1
                     if isinstance(e, Stuck) and step.get("stuck"):
                         factory_machine.fire("slot", "closing", "stuck", item=step["item"], slot=step["slot"],
-                                             by="picker", prom=a.transitions)
+                                             by="picker", prom=a.transitions, hooks=hooks)
                     break
                 for edge in [step["edge"], *step.get("also", [])] if "edge" in step else []:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
-                                         by="picker", prom=a.transitions)
+                                         by="picker", prom=a.transitions, hooks=hooks)
+    log(f"{GH_CALLS[0]} gh calls this pass, {cache.reads} comment reads")
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc

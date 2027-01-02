@@ -66,7 +66,7 @@ elif args[0] == "copy":
 '''
 ANALYZE = r'''import os, sys
 spec = sys.argv[-1]
-at = os.environ["FAKE_OFF" if spec.endswith("21:00") else "FAKE_WAKE"]
+at = os.environ["FAKE_OFF" if spec.endswith("21:00") else "FAKE_SAT" if spec.startswith("Sat") else "FAKE_WAKE"]
 print(f"  Original form: {spec}\nNormalized form: {spec}:00\n    Next elapse: Thu {at} CET\n       (in UTC): Thu {at} UTC")
 '''
 
@@ -156,6 +156,16 @@ def main():
         rc, err = window("2026-12-18 07:30:00", "2026-12-18 20:00:00")
         check(rc == 1 and "outside the power window Mon-Fri 08:30 to Mon-Fri 21:00" in err,
               f"outside the window (the next wake comes first): skipped ({rc}, {err!r})")
+        r = subprocess.run([exe, "window", "Mon-Fri 08:30", "Sat,Sun 11:00", "*-*-* 21:00"],
+                           env={**env, "FAKE_WAKE": "2026-12-21 07:30:00", "FAKE_SAT": "2026-12-19 10:00:00",
+                                "FAKE_OFF": "2026-12-19 20:00:00"}, capture_output=True, text=True)
+        check(r.returncode == 1 and "outside the power window Mon-Fri 08:30, Sat,Sun 11:00 to *-*-* 21:00" in r.stderr,
+              f"Friday night, msi's Saturday wake comes before the off: skipped ({r.returncode}, {r.stderr!r})")
+        r = subprocess.run([exe, "window", "Mon-Fri 08:30", "Sat,Sun 11:00", "*-*-* 21:00"],
+                           env={**env, "FAKE_WAKE": "2026-12-21 07:30:00", "FAKE_SAT": "2026-12-20 10:00:00",
+                                "FAKE_OFF": "2026-12-19 20:00:00"}, capture_output=True, text=True)
+        check(r.returncode == 0 and r.stderr == "",
+              f"Saturday noon, the off comes before either wake: runs ({r.returncode}, {r.stderr!r})")
         rc, err = window("garbage", "2026-12-17 20:00:00")
         check(rc == 1 and "skipped" in err, f"an unparsable systemd-analyze answer is not a pass ({rc}, {err!r})")
 

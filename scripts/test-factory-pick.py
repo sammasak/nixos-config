@@ -4,7 +4,7 @@ review and fix jobs, Pi slots first, --repo order, then oldest first; links, sto
 own PR; a fix claim closed by a Done: on its linked issue; parking after three rounds; the claim's comment, label swap and launch line; the reap's /exit and the freeing of an exited slot
 (snapshot, reset, keep, idle-restart over deploy's sudo); WIP by day and night; per-repo, per-host and
 per-write failures; the merge of a PR graded and proved on the current main, each refusal and the re-read before
-it, the carry of a proof when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
+it, a passing proof kept when main moves, a conflict handed to a fix and an uncomputed one waiting (#2101). --unit checks lenovo's ExecStart and that each slot's host is one of --github-hosts, --skills feeds the skill's closing-comment examples through,
 --waits checks the per-unit waits and the tick against the units' timeouts.
 A light-review slot reviews only skills PRs and nixos-config PRs whose files, read only for it, are all prose.
 The decision cases run the picker's main() in this process with an in-process fake subprocess.run; check_modes,
@@ -119,6 +119,8 @@ elif TOOL == "gh":
         pages(world.get("statuses", {}).get(parts[4], []), query, route)
     else:
         sys.exit(2)
+elif TOOL == "systemctl":
+    pass
 elif TOOL == "ssh" and args[0].startswith("deploy@"):
     ended = any('"user.slice"' in line for line in open(os.environ["FP_LOG"]))
     if "show" in args:
@@ -324,7 +326,7 @@ class Run:
         return [c for c in self.calls if c[0] == "gh" and "-X" not in c and any("/comments" in a for a in c)]
 
 
-TOOLS = ("gh", "herdr", "ssh")
+TOOLS = ("gh", "herdr", "ssh", "systemctl")
 PICK = None
 
 
@@ -352,6 +354,15 @@ def in_process(argv, env):
         spec.loader.exec_module(PICK)
         PICK.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired)
         PICK.socket = types.SimpleNamespace(gethostname=lambda: LOCAL)
+        here = pathlib.Path(os.path.realpath(EXE)).parent
+        found = next(f for f in (here / "factory_machine.py", here.parent / "factory-machine" / "factory_machine.py")
+                     if f.exists())
+        spec = importlib.util.spec_from_file_location("factory_machine", found)
+        machine = importlib.util.module_from_spec(spec)
+        sys.modules["factory_machine"] = machine
+        spec.loader.exec_module(machine)
+        machine.subprocess = types.SimpleNamespace(run=fake_run, TimeoutExpired=subprocess.TimeoutExpired,
+                                                   SubprocessError=subprocess.SubprocessError)
     out, err, saved, path, rc = io.StringIO(), io.StringIO(), (sys.argv, dict(os.environ)), list(sys.path), 0
     sys.argv = argv[1:]
     os.environ.update(env)
@@ -427,6 +438,14 @@ def check_modes(tmp):
     for args in [(), ("--repo", "o/r;rm")]:
         r = run(tmp, world, args=args)
         check(r.rc != 0 and not r.calls, f"--repo {args[1:] or 'missing'} is refused before any call ({r.rc})")
+    gh = lambda r: sum(c[0] == "gh" for c in r.calls)
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and gh(r) > 1 and r.err.splitlines()[-1] == f"factory-pick: {gh(r)} gh calls this pass, 1 comment reads",
+          f"a pass ends with one line naming the gh calls it made ({r.rc}, {gh(r)} calls, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"gh": ["issues?state=open"]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and gh(r) > 0 and r.err.splitlines()[-1].endswith(f"pass stopped after {gh(r)} gh calls, 0 comment reads"),
+          f"a pass stopped on a failed read names the gh calls it made, the failed one included "
+          f"({r.rc}, {gh(r)} calls, {r.err[-300:]})")
 
 
 def check_claims(tmp):
@@ -1225,6 +1244,22 @@ def check_window(tmp):
                              else not r.claims() and not reached),
               f"a windowed slot {what}: {'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
               f" (rule 5) ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
+    slots = [{**slot("dev1", host="msi-ms7758"), "window": [win, {"days": [6, 7], "wake": "11:00", "off": "21:00"}]}]
+    for what, now, last, want in [
+            ("on a Saturday at 12:00, inside its weekend window", "2026-12-26T12:00:00+00:00", NOW_TS + 4 * 86400,
+             [("msi-ms7758-dev1", "o/r#7", "implement")]),
+            ("on a Saturday at 11:05, still booting", "2026-12-26T11:05:00+00:00", NOW_TS + 4 * 86400 - 55 * 60, None),
+            ("on a Saturday at 21:30, after its off time", "2026-12-26T21:30:00+00:00", NOW_TS + 4 * 86400 + 570 * 60,
+             None),
+            ("on a weekday at 09:00, inside its weekday window", "2026-12-22T09:00:00+00:00", NOW_TS - 3 * 3600,
+             [("msi-ms7758-dev1", "o/r#7", "implement")])]:
+        r = run(tmp, json.loads(json.dumps(world)), slots=slots, wip=prom(last=last), now=now)
+        reached = [c for c in r.calls if "msi-ms7758" in json.dumps(c)]
+        check(r.rc == 0 and (r.claims() == want and bool(reached) if want is not None
+                             else not r.claims() and not reached),
+              f"a slot with a weekend window {what}: "
+              f"{'claims ' + str(want) if want is not None else 'no claim and no herdr or ssh call to the host'}"
+              f" ({r.rc}, {r.claims()}, {reached[:2]}, {r.err[-200:]})")
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     world["herdr"]["lenovo-21CB001PMX"] = herdr()
     slots = [{**slot("dev1", host="lenovo-21CB001PMX"), "window": night}]
@@ -2132,10 +2167,9 @@ def check_prove(tmp):
           f"--apply runs one single proof and posts Prove: on its PR only ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
     r = run(tmp, two([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")],
                      {HEAD: [status(main=OLD_MAIN)], OLD_HEAD: [status(main=OLD_MAIN)]}), slots=[slot("dev1")], args=prove)
-    carried = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
-    check(r.rc == 0 and steps(r) == [("launch", f"{repo}#21", carried), pair[1]],
-          f"of two due PRs that each passed on an older main the oldest is carried alone, the other waits "
-          f"({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == [] and "needs proof on new main" not in r.err,
+          f"two PRs that each passed on an older main are proved again neither alone nor carried ({steps(r)}, "
+          f"{r.err[-300:]})")
     heads = [f"{n:02d}" * 20 for n in range(31, 36)]
 
     def five(order, carry=None):
@@ -2160,8 +2194,8 @@ def check_prove(tmp):
     check(r.rc == 0 and steps(r) == alone(22) and "left out" not in r.err,
           f"of five due PRs the one graded first is proved alone, the others wait unlogged ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == alone(24, f"--carry {OLD_MAIN[:12]} --head {heads[3]} "),
-          f"a head that passed on an older main is carried before older graded PRs, which wait "
+    check(r.rc == 0 and steps(r) == alone(21),
+          f"a head that passed on an older main is not proved again, the first graded of the others is "
           f"({steps(r)}, {r.err[-300:]})")
     held = five((2, 1, 3, 4, 5))
     held["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
@@ -2189,20 +2223,21 @@ def check_prove(tmp):
     side = five((1, 2, 3, 4, 5), carry=3)
     side["files"] = {f"{repo}#22": [{"filename": "secrets/x.yaml"}]}
     r = run(tmp, side, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and [x[1] for x in steps(r)] == [f"{repo}#24", f"{repo}#24"] and "left out" not in r.err,
-          f"a carry tick logs no PR as left out ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#22: left out" in r.err
+          and f"{repo}#24: left out" not in r.err,
+          f"a head that passed on an older main is not due and not logged as left out ({steps(r)}, {r.err[-300:]})")
     held = five((1, 2, 3, 4, 5), carry=3)
     held["files"] = {f"{repo}#24": [{"filename": "secrets/x.yaml"}]}
     r = run(tmp, held, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" in r.err,
-          f"a carried head the picker may not merge does not go before the mergeable PRs ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == alone(21) and f"{repo}#24: left out" not in r.err,
+          f"a protected head that passed on an older main is not proved again ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, five((1, 2, 3, 4, 5), carry=3), slots=[slot("dev1")], args=prove[:-1])
     check(r.rc == 0 and steps(r) == alone(21),
           f"without --merge nothing is carried and the first graded is proved alone ({steps(r)}, {r.err[-300:]})")
     r = run(tmp, world([comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]) | {
         "statuses": {HEAD: [status(main=OLD_MAIN)]}}, slots=[slot("dev1")], args=prove)
-    check(r.rc == 0 and [x[2] for x in steps(r)][:1] == [PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')],
-          f"one due PR alone keeps its carry ({steps(r)}, {r.err[-300:]})")
+    check(r.rc == 0 and steps(r) == [],
+          f"one PR that passed on an older main is not proved again ({steps(r)}, {r.err[-300:]})")
     herman = "sammasak/herman"
     mixed = two()
     mixed["issues"][herman] = [issue(30, 1, "agent:pool-running")]
@@ -2455,6 +2490,9 @@ def check_merge(tmp):
                         "(local merge 545b4365), `nix build --no-link -L .#checks.x86_64-linux.{grafana-dashboards,"
                         "monitoring-rules-tests,grafana-workers,grafana-dashboard-removal}` rc=0 in 587 s on acer-dev1; "
                         "`python3 -I scripts/lint_ratchet.py glue` rc=0 (1 changed file checked against 37779f06).")),
+                    ("an Evidence: line with text before its backticked command and each rc=0 after it (#2647)", ready(
+                        grade=f"Review\nGrade: 9/10 (head {HEAD})\nEvidence: on fc08a668, `nix build --no-link .#checks…` "
+                        "each rc=0 on msi-dev1 (…)")),
                     ("a batch proof's status", ready(statuses=[status(live=LIVE_OK + " batch=3")])),
                     ("a proof naming built and reused checks", ready(
                         statuses=[status(live=LIVE_OK + " built=2 reused=5 batch=3")]))]:
@@ -2576,8 +2614,8 @@ def check_merge(tmp):
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` rc="), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names rc=0 and no backticked command",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: done rc=0"), None, "no Evidence: line"),
-            ("a 9/10 whose Evidence: names text between its backticked command and rc=0",
-             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` (acer) rc=0"), None, "no Evidence: line"),
+            ("a 9/10 whose Evidence: names rc=0 only inside a longer word after its backticked command",
+             ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x` src=0"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names rc=0 on the line after its backticked command",
              ready(grade=f"Grade: 9/10 (head {HEAD})\nEvidence: `x`\nrc=0"), None, "no Evidence: line"),
             ("a 9/10 whose Evidence: names a URL and no result",
@@ -2612,7 +2650,6 @@ def check_merge(tmp):
             ("a failed proof", ready(statuses=[status("failure")]), None, "no success proof"),
             ("an UNKNOWN proof", ready(statuses=[status(unknown=True)]), None, "no success proof"),
             ("a failure newer than a success", ready(statuses=[status("failure"), status()]), None, "no success proof"),
-            ("a proof on an older main", ready(statuses=[status(main=OLD_MAIN)]), None, "needs proof on new main"),
             ("a stranger's proof", ready(statuses=[status(user="stranger")]), None, "no success proof"),
             ("a success of another context", ready(statuses=[{**status(), "context": "check/x"}]), None,
              "no success proof"),
@@ -2699,8 +2736,6 @@ def check_merge(tmp):
              "WIP-limited"),
             ("a PR GitHub calls unmergeable", ready(pr={"mergeable": False}), None, "GitHub reports a conflict"),
             ("a PR GitHub calls dirty", ready(pr={"mergeable_state": "dirty"}), None, "GitHub reports a conflict"),
-            ("a proof carried from another main onto an older main", ready(statuses=[status(main=OLD_MAIN, src=MAIN)]),
-             None, "needs proof on new main"),
             ("a PR whose mergeability GitHub has not computed", ready(pr={"mergeable": None}), None, "not computed"),
             ("a draft PR", ready(pr={"draft": True}), None, "not mergeable"),
             ("a PR whose single read shows another head",
@@ -2721,27 +2756,35 @@ def check_merge(tmp):
                   p for p in r.plan if p.get("job") == "merge"] and (why in r.err if why else "graded" not in r.err),
               f"{what} is not merged, rc 0, refused for {why or 'its grade, link or labels'} ({r.rc}, {r.merges()}, "
               f"{r.plan}, {r.err[-200:]})")
-    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
     old = [*reviewed(comment(1, EVIDENCED)), comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")]
     retried = [*old, *(comment(91 + i, f"{w}: acer-swift (head {HEAD})\nMain: {MAIN}")
                        for i, w in enumerate(("Prove", "Prove-retry")))]
-    r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=retried, pr={"mergeable_state": "behind"}),
-            slots=[slot("dev1")], args=args)
-    check(r.rc == 0 and not r.merges() and r.herdrwrites()[-1][-1] == PROVE_CMD,
-          f"a carry that found another proof running on its host is proved in full on the retry ({r.herdrwrites()}, "
-          f"{r.err[-300:]})")
-    r = run(tmp, ready(statuses=[status(main=OLD_MAIN)], comments=old, pr={"mergeable_state": "behind"}),
-            slots=[slot("dev1")], args=args)
-    check(r.rc == 0 and not r.merges() and r.claims() == [("acer-swift-prove", f"{MERGE_REPO}#21", "prove")]
-          and r.herdrwrites()[-1][-1] == carry and "needs proof on new main" in r.err
-          and r.ghwrites() == [("POST", f"repos/{MERGE_REPO}/issues/21/comments",
-                                f"body=Prove: acer-swift (head {HEAD})\nMain: {MAIN}")],
-          f"main moved from the proof's main and the graded head is behind: needs proof on new main, one prove job "
-          f"carrying that proof, no review, fix or re-grade and nothing asks for a main merge ({r.claims()}, "
-          f"{r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    for what, statuses, comments in [("a success on an older main", [status(main=OLD_MAIN)], old),
+                                     ("a success on an older main after a retry on the current main",
+                                      [status(main=OLD_MAIN)], retried),
+                                     ("a success carried from another main onto an older main",
+                                      [status(main=OLD_MAIN, src=MAIN)], old)]:
+        r = go(ready(statuses=statuses, comments=comments, pr={"mergeable_state": "behind"}))
+        check(r.rc == 0 and r.merges() == [merge] and not r.herdrwrites()
+              and not any(p.get("job") == "prove" for p in r.plan)
+              and "needs proof on new main" not in r.err and len(r.ghwrites()) == 1
+              and r.ghwrites()[0][2].startswith("body=Picker merge"),
+              f"{what} that GitHub calls mergeable is merged with no new proof and no Prove: or Prove-retry: "
+              f"({r.merges()}, {r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    left = ready(statuses=[status(main=OLD_MAIN)], comments=old, files=("docs/x.md", "flake.lock"))
+    r = go(left)
+    check(r.rc == 0 and not r.merges() and not r.herdrwrites() and not r.ghwrites() and "a protected file" in r.err
+          and "needs proof on new main" not in r.err,
+          f"a protected PR with a success on an older main is left to the coordinator, not proved again and not "
+          f"refused for a new main ({r.herdrwrites()}, {r.ghwrites()}, {r.err[-300:]})")
+    late = [*old, *reviewed(comment(95, f"Grade: 8/10 (head {HEAD})\nEvidence: x -> y"))]
+    for what, w in [("a later grade under 9", ready(statuses=[status(main=OLD_MAIN)], comments=late)),
+                    ("no success status", ready(statuses=[], comments=old))]:
+        r = go(w)
+        check(r.rc == 0 and not r.merges(), f"{what} on a head behind main is not merged ({r.merges()}, {r.err[-300:]})")
     for what, statuses, comments in [
             ("a passing proof on the older main", [status(main=OLD_MAIN)],
-             [*old, comment(91, f"Prove: acer-swift (head {HEAD})\nMain: {MAIN}")]),
+             reviewed(comment(1, f"Grade: 9/10 (head {HEAD})"))),
             ("a failed proof on the older main", [status("failure", main=OLD_MAIN)], old),
             ("an UNKNOWN proof on the current main", [status("failure", unknown=True)], old),
             ("a failed= proof on the current main", [status("failure", failed="fleet-contract-source")], old),
@@ -2772,14 +2815,18 @@ def check_merge(tmp):
           and f"made on main {OLD_MAIN[:12]}, carried to main {MAIN[:12]}, merged into main {MAIN}" in r.ghwrites()[0][2],
           f"a proof carried onto the current main merges a head still behind main, with no re-grade, and the merge "
           f"comment names the carry ({r.merges()}, {r.ghwrites()}, {r.err[-300:]})")
-    for what, pr, why in [("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict"),
-                          ("GitHub calls it dirty", {"mergeable_state": "dirty"}, "GitHub reports a conflict")]:
-        r = run(tmp, ready(pr=pr), slots=[slot("dev1")], args=args[:-1])
+    for what, pr, why, statuses in [
+            ("GitHub reports a conflict", {"mergeable": False}, "GitHub reports a conflict", None),
+            ("GitHub calls it dirty", {"mergeable_state": "dirty"}, "GitHub reports a conflict", None),
+            ("GitHub reports a conflict on a success on an older main", {"mergeable": False},
+             "GitHub reports a conflict", [status(main=OLD_MAIN)])]:
+        r = run(tmp, ready(pr=pr, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
         check(not r.merges() and r.claims() == [("acer-swift-dev1", f"{MERGE_REPO}#21", "fix")] and why in r.err,
               f"{what}: refused as a conflict and handed to a fix ({r.claims()}, {r.err[-300:]})")
-    for what, statuses in [("with a proof", None), ("with no proof", [])]:
-        r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args[:-1])
-        check(r.plan == [] and "not computed" in r.err,
+    for what, statuses in [("with a proof", None), ("with no proof", []),
+                           ("with a success on an older main", [status(main=OLD_MAIN)])]:
+        r = run(tmp, ready(pr={"mergeable": None}, statuses=statuses), slots=[slot("dev1")], args=args)
+        check(r.plan == [] and not r.ghwrites() and not r.herdrwrites() and "not computed" in r.err,
               f"GitHub's mergeable still null {what}: unknown, no merge and no job this tick ({r.plan}, {r.err[-200:]})")
     issues, labels = f"repos/{MERGE_REPO}/issues/20", [{"name": "bug"}]
     for what, moved in [
@@ -2874,15 +2921,18 @@ def check_merge(tmp):
     check(r.rc == 0 and [p["do"] for p in r.plan] == ["launch", "comment"],
           f"an ungraded merge head proved only on an older main is proved again ({r.plan}, {r.err[-300:]})")
     older = comment(90, f"Prove: acer-swift (head {HEAD})\nMain: {OLD_MAIN}")
-    carry = PROVE_CMD.replace('prove-pr.py" ', f'prove-pr.py" --carry {OLD_MAIN[:12]} --head {HEAD} ')
-    for what, st, want in [("a passing", status(main=OLD_MAIN), carry),
-                           ("a failed", status("failure", main=OLD_MAIN), PROVE_CMD),
-                           ("an UNKNOWN", status(main=OLD_MAIN, unknown=True), PROVE_CMD)]:
+    r = run(tmp, merged_main([*graded_old, older], statuses=[status(main=OLD_MAIN)]),
+            slots=[REVIEWER, slot("pi1", ["review"])], args=args[:-1])
+    check(r.rc == 0 and r.claims() == review_claim and not any(p.get("job") == "prove" for p in r.plan),
+          f"an ungraded merge head with a passing proof on an older main and no Grade survives: is reviewed, not "
+          f"proved again ({r.plan}, {r.err[-300:]})")
+    for what, st in [("a failed", status("failure", main=OLD_MAIN)),
+                     ("an UNKNOWN", status(main=OLD_MAIN, unknown=True))]:
         r = run(tmp, merged_main([*graded_old, older], statuses=[st]), slots=[REVIEWER, slot("pi1", ["review"])],
                 args=args[:-1])
-        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [want],
-              f"an ungraded merge head with {what} proof on an older main is proved "
-              f"{'by its carry' if want == carry else 'in full, never carried'} ({r.plan}, {r.err[-300:]})")
+        check(r.rc == 0 and [p.get("command") for p in r.plan if p["do"] == "launch"] == [PROVE_CMD],
+              f"an ungraded merge head with {what} proof on an older main is proved in full, never carried "
+              f"({r.plan}, {r.err[-300:]})")
     r = run(tmp, merged_main([*graded_old, proved], statuses=[]), slots=[REVIEWER, slot("pi1", ["review"])],
             args=args[:-1])
     check(r.rc == 0 and r.plan == [], f"its proof still running: no review and no second proof ({r.plan}, {r.err[-300:]})")
@@ -3105,6 +3155,47 @@ def check_transitions(tmp):
     check(r.rc == 1 and len(r.merges()) == 1 and edges(r) == [("work-item", "mergeable", "merged_not_live", "merge"),
                                                               ("delivery", "[*]", "merged", "merge")],
           f"a merge whose comment fails still prints its merge ({edges(r)}, {r.err[-300:]})")
+    hooks = tmp / "hooks.json"
+    hooks.write_text(json.dumps([{"machine": "work-item", "from": "mergeable", "to": to,
+                                  "unit": "factory-hook-merged@.service"} for to in ("merged_not_live", "completed")]))
+
+    def started(r):
+        return [c[1:] for c in r.calls if c[0] == "systemctl"]
+
+    for what, world, repo in [("a deploy-repo PR", ready(), MERGE_REPO), ("a herman PR", herman, "sammasak/herman")]:
+        unit = "factory-hook-merged@" + repo.replace("-", "\\x2d").replace("/", "-") + "\\x2321.service"
+        hooked = ("--repo", repo, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks))
+        r = run(tmp, world, slots=[REVIEWER], args=hooked)
+        check(r.rc == 0 and len(r.merges()) == 1 and started(r) == [["--user", "start", "--no-block", unit]],
+              f"an applied picker merge of {what} with the merge hooks starts {unit} once ({started(r)}, {r.err[-300:]})")
+        r = run(tmp, world, slots=[REVIEWER], args=hooked[:5] + hooked[6:])
+        check(r.rc == 0 and not started(r), f"a dry run merge of {what} starts no hook ({started(r)})")
+        r = run(tmp, world, slots=[REVIEWER], args=hooked[:6])
+        check(r.rc == 0 and len(r.merges()) == 1 and not started(r),
+              f"a merge of {what} with no --hooks starts nothing ({started(r)})")
+    r = run(tmp, {**ready(), "fail": {"systemctl": ["factory-hook-merged"]}}, slots=[REVIEWER],
+            args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks)))
+    check(r.rc == 0 and len(r.merges()) == 1 and len(started(r)) == 1
+          and len([line for line in r.err.splitlines() if line.startswith("factory-hook:")]) == 1,
+          f"a refused hook start prints one line and the tick still passes ({started(r)}, {r.err[-300:]})")
+    r = run(tmp, {**ready(), "fail": {"gh": ["pr merge"]}}, slots=[REVIEWER],
+            args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(hooks)))
+    check(r.rc == 1 and not started(r), f"a refused merge starts no hook ({started(r)}, {r.err[-300:]})")
+    r = run(tmp, {"issues": {"o/r": [issue(7, 3, "agent:pool-ready")]}}, slots=[slot("dev1")],
+            args=(*APPLY, "--hooks", str(hooks)))
+    check(r.rc == 0 and len(r.claims()) == 1 and not started(r), f"an implement claim starts no merge hook ({started(r)})")
+    for what, text in [("a missing file", None), ("not JSON", "{"), ("an entry without a unit", json.dumps(
+            [{"machine": "work-item", "from": "mergeable", "to": "completed"}])), ("a number", json.dumps(
+            [{"machine": "work-item", "from": "mergeable", "to": "completed", "unit": 7}]))]:
+        bad = tmp / "bad-hooks.json"
+        bad.unlink(missing_ok=True)
+        if text is not None:
+            bad.write_text(text)
+        r = run(tmp, ready(), slots=[REVIEWER],
+                args=("--repo", MERGE_REPO, "--prove", "acer-swift", "--merge", "--apply", "--hooks", str(bad)))
+        check(r.rc == 1 and len(r.merges()) == 1 and not started(r) and "no hook starts this pass" in r.err,
+              f"--hooks with {what} is logged, fails the tick, starts nothing and the merge goes on ({r.rc}, "
+              f"{started(r)}, {r.err[-300:]})")
     prove = ("--repo", MERGE_REPO, "--prove", "acer-swift", "--apply", "--transitions", str(path))
     unproved = ready(comments=reviewed(comment(1, EVIDENCED)))
     path.unlink(missing_ok=True)
@@ -3131,6 +3222,57 @@ def check_transitions(tmp):
     r = run(tmp, implement, slots=[slot("dev1")], args=APPLY)
     check(r.rc == 0 and edges(r) == want and sorted(p.name for p in tmp.glob("*.prom")) == ["factory.prom"],
           f"without --transitions the lines print and no textfile is written ({sorted(tmp.glob('*.prom'))})")
+
+
+def check_unmatched(tmp):
+    path = tmp / "factory-unmatched.prom"
+
+    def kinds():
+        return {k: v for k, v in counted(path).items() if k.startswith("factory_unmatched_total")}
+
+    def drop(kind):
+        return f'factory_unmatched_total{{by="picker",kind="{kind}",machine="work-item"}}'
+
+    def tick(world, slots=None, args=(*APPLY, "--transitions", str(path))):
+        path.unlink(missing_ok=True)
+        return run(tmp, world, slots=[slot("dev1")] if slots is None else slots, args=args,
+                   wip=prom([("x", "1", "a"), ("x", "2", "b")]))
+
+    live = {"acer-swift": herdr(dev1="w1:p1")}
+    grammar = {"issues": {"o/r": [issue(20, 1)]}, "herdr": live, "work": {"acer-swift/dev1": 3},
+               "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: needs-decision " + "x" * 300)]}}
+    valid = {**grammar, "comments": {"o/r#20": [claim(5, "dev1", "triage"), comment(6, "Triage: blocked")]}}
+    pool = {"issues": {"o/r": [issue(20, 1, "agent:pool-bogus")]}}
+    known = {"issues": {"o/r": [issue(20, 1, "agent:pool-pause")]}}
+    dead = [claim(1, "dev1", "triage"), comment(2, "Triage: Ready"), claim(3, "dev2", "triage"),
+            comment(4, "Triage: blocked")]
+    swallowed = {"issues": {"o/r": [issue(20, 1)]}, "comments": {"o/r#20": dead}}
+    fine = {**swallowed, "comments": {"o/r#20": [dead[0], comment(2, "Triage: wontfix"), *dead[2:]]}}
+    for kind, bad, good, slots in [("closing_grammar", grammar, valid, None), ("unknown_pool_label", pool, known, []),
+                                   ("swallowed_failed", swallowed, fine, [slot("dev1"), slot("dev2")])]:
+        r = tick(bad, slots)
+        got = kinds()
+        check(r.rc == 0 and got.get(drop(kind)) == 1 and set(got) == {drop(k) for k in PICK.DROPS}
+              and r.err.count(f"unmatched {kind}: 1 this tick, first o/r#") == 1,
+              f"{kind} counts 1 on its input, beside a series for each other kind, and names its first example once "
+              f"({got}, {r.err[-400:]})")
+        r = tick(good, slots)
+        check(r.rc == 0 and not kinds().get(drop(kind)) and f"unmatched {kind}:" not in r.err,
+              f"{kind} counts 0 on the valid neighbour ({kinds()}, {r.err[-400:]})")
+        r = tick(bad, slots, args=("--repo", "o/r", "--transitions", str(path)))
+        check(r.rc == 0 and not path.exists() and f"unmatched {kind}: 1 this tick" in r.err,
+              f"a dry run of {kind} names it on stderr and counts nothing ({r.err[-400:]})")
+    r = tick({"issues": {"o/r": [issue(20, 1, "agent:pool-bogus"), issue(22, 1, "agent:pool-typo")]}}, [])
+    check(r.rc == 0 and kinds().get(drop("unknown_pool_label")) == 2
+          and r.err.count("unmatched unknown_pool_label: 2 this tick, first o/r#20") == 1,
+          f"two items of one kind count 2 in one tick and name the first once ({kinds()}, {r.err[-400:]})")
+    r = tick(grammar)
+    line = next(x for x in r.err.splitlines() if "unmatched closing_grammar:" in x)
+    check(len(line.split("@5: ", 1)[1]) == 202 and "x" * 300 not in line,
+          f"the example is cut to 200 characters ({line!r})")
+    path.write_text("factory_unmatched_total{by=\"picker\",kind=\"closing_grammar\",machine=\"work-item\"} 4\n")
+    run(tmp, grammar, slots=[slot("dev1")], args=(*APPLY, "--transitions", str(path)))
+    check(kinds().get(drop("closing_grammar")) == 5, f"a second tick adds to the file's count ({kinds()})")
 
 
 LIGHT_SLOT = slot("dev1", ["light-review"])
@@ -3233,6 +3375,88 @@ def check_records(tmp):
           f"a dry run records nothing ({r.rc}, {r.err[-300:]})")
 
 
+def keyed(r, at="2026-12-22T10:00:00Z", n=0):
+    return {**r, "updated_at": at, "comments": n}
+
+
+def reads(r):
+    m = re.search(r" gh calls this pass, (\d+) comment reads$", r.err.splitlines()[-1] if r.err else "")
+    return int(m.group(1)) if m else None
+
+
+def check_comments_cache(tmp):
+    d, cache = tmp, tmp / "comments.json"
+    cache.unlink(missing_ok=True)
+    base = {"issues": {"o/r": [keyed(issue(20, 1, "agent:pool-ready")), keyed(issue(22, 1), n=1)]},
+            "pulls": {"o/r": [keyed(pull(21, 2, body="Closes #22"))]},
+            "comments": {"o/r#22": [comment(3, "Triaged")]}, "herdr": {"acer-swift": herdr(pi1="w1:p2")}}
+    none = run(d, base, slots=[slot("dev1"), slot("pi1")])
+    first = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    second = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    check(first.rc == second.rc == 0 and reads(first) == 3 and reads(second) == 0 and first.plan == second.plan
+          and first.plan and none.plan == first.plan and len(none.comment_reads()) == 3,
+          f"a second pass over an unchanged world reads no comments and plans the same ({reads(first)}, "
+          f"{reads(second)}, {first.plan}, {second.plan}, {second.err[-300:]})")
+    check(sorted(json.loads(cache.read_text())) == ["o/r#20", "o/r#21", "o/r#22"] and not list(d.glob("*.tmp")),
+          f"the cache holds each listed item and no .tmp is left ({cache.read_text()[:300]})")
+    moved = {**base, "pulls": {"o/r": [keyed(pull(21, 2, body="Closes #22"), at="2026-12-22T11:00:00Z", n=1)]},
+             "comments": {**base["comments"], "o/r#21": [claim(1, "pi1", "review")]}}
+    r = run(d, moved, slots=[slot("dev1"), slot("pi1")])
+    check(r.rc == 0 and len(r.comment_reads()) == 1 and r.comment_reads()[0][-1].startswith("repos/o/r/issues/21/")
+          and r.claims() == [("acer-swift-dev1", "o/r#22", "triage")]
+          and first.claims() == [("acer-swift-dev1", "o/r#21", "review")],
+          f"an item with a newer updated_at is read again and its new claim counts ({r.comment_reads()}, {r.claims()})")
+    counted = {**base, "issues": {"o/r": [keyed(issue(20, 1, "agent:pool-ready")), keyed(issue(22, 1), n=0)]},
+               "comments": {}}
+    r = run(d, counted, slots=[slot("dev1"), slot("pi1")])
+    check(r.rc == 0 and len(r.comment_reads()) == 1 and r.comment_reads()[0][-1].startswith("repos/o/r/issues/22/"),
+          f"an item with the same updated_at and another comments count is read again ({r.comment_reads()})")
+    bare = {**base, "issues": {"o/r": [issue(20, 1, "agent:pool-ready"), keyed(issue(22, 1), n=1)]}}
+    for _ in range(2):
+        r = run(d, bare, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+        check(r.rc == 0 and reads(r) == 1,
+              f"an item without updated_at is read on every pass ({reads(r)}, {r.err[-300:]})")
+    for what, text in [("garbage", "garbage"), ("the wrong shape", json.dumps({"o/r#20": [["x", 0], [[1, "b"]]]})),
+                       ("over the size cap", json.dumps({"o/r#20": [["2026-12-22T10:00:00Z", 0], []],
+                                                         "pad": [["", 0], [[1, " " * (16 << 20), NOW]]]}))]:
+        cache.write_text(text)
+        r = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+        check(r.rc == first.rc and r.plan == first.plan and reads(r) == 3 and "every comment is read" in r.err
+              and sorted(json.loads(cache.read_text())) == ["o/r#20", "o/r#21", "o/r#22"],
+              f"a cache file holding {what} reads every item, plans the same and is rewritten as valid JSON "
+              f"({reads(r)}, {r.err[-300:]})")
+    gone = {**base, "issues": {"o/r": [keyed(issue(22, 1), n=1)]}}
+    r = run(d, gone, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    check(r.rc == 0 and reads(r) == 0 and sorted(json.loads(cache.read_text())) == ["o/r#21", "o/r#22"]
+          and not list(d.glob("*.tmp")), f"an item no longer listed leaves the cache ({cache.read_text()[:300]})")
+    cache.unlink()
+    both = ("--repo", "o/r", "--repo", "o/s", "--apply")
+    pair = {"issues": {"o/r": [keyed(issue(40, 1))], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, pair, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 2 and sorted(json.loads(cache.read_text())) == ["o/r#40", "o/s#41"],
+          f"an --apply pass over two repos caches both ({reads(r)}, {cache.read_text()[:300]})")
+    later = {"issues": {"o/r": [keyed(issue(40, 1), at="2026-12-22T11:00:00Z")], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, {**later, "fail": {"gh": ["repos/o/s/issues?state=open"]}}, slots=[slot("dev1")], args=both)
+    kept = json.loads(cache.read_text())
+    check(r.rc == 0 and reads(r) == 1 and sorted(kept) == ["o/r#40", "o/s#41"]
+          and kept["o/r#40"][0] == ["2026-12-22T11:00:00Z", 0],
+          f"a repo whose read failed keeps its cached entries and the other repo is rewritten ({reads(r)}, {kept})")
+    r = run(d, later, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 0, f"the kept entries of a repo serve its next pass ({reads(r)}, {r.err[-300:]})")
+    cache.unlink()
+    r = run(d, base, slots=[slot("dev1"), slot("pi1")], args=("--repo", "o/r", "--dry-run"))
+    check(r.rc == 0 and reads(r) == 3 and not cache.exists(), f"a dry run writes no cache ({r.err[-300:]})")
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
+    closed = {"issues": {"o/r": [keyed(issue(20, 1, state="closed"), n=2), keyed(issue(30, 2))]},
+              "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 2}}
+    one = run(d, closed, slots=[slot("dev1")], args=APPLY)
+    two = run(d, closed, slots=[slot("dev1")], args=APPLY)
+    check(one.rc == two.rc == 0 and reads(one) == 3 and reads(two) == 0 and one.units() == two.units() == FREE
+          and "o/r#20" in json.loads(cache.read_text()),
+          f"a closed item with an unchanged key is not read again by read_ended ({reads(one)}, {reads(two)}, "
+          f"{two.units()}, {two.err[-300:]})")
+
+
 def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -3244,15 +3468,17 @@ def check_unit(tmp, path, github_hosts):
     check(all(s["host"] in github_hosts for s in slots),
           f"every slot's host holds its own GitHub token ({github_hosts}): a slot that reaches GitHub through acer's "
           f"github-egress, unreachable on 26 Dec, cannot fetch, push or post its Done: ({slots})")
-    win = {"days": [1, 2, 3, 4, 5], "wake": "11:00", "off": "21:00"}
+    win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
+    weekend = {"days": [6, 7], "wake": "11:00", "off": "21:00"}
     want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
-            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", win, ("dev1",)),
+            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", [win], ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
-                             ("msi-ms7758", win, ("dev1", "dev2"))) for d in ds]
+                             ("msi-ms7758", [win, weekend], ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
-          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window and on lenovo "
+          f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window (weekdays, and "
+          f"Saturday and Sunday from 11:00) and on lenovo "
           f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
           f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
@@ -3264,6 +3490,10 @@ def check_unit(tmp, path, github_hosts):
     check("--stamp" in argv and argv[argv.index("--stamp") + 1] == "/var/lib/herdr-metrics/factory-pick.prom",
           f"the unit stamps the textfile FactoryPickStale and FactoryPickPastDeadline read ({argv})")
     argv[argv.index("--stamp") + 1] = str(tmp / "factory-pick.prom")
+    hooks = json.loads(pathlib.Path(argv[argv.index("--hooks") + 1]).read_text()) if "--hooks" in argv else None
+    check(hooks == [{"machine": "work-item", "from": "mergeable", "to": to, "unit": "factory-hook-merged@.service"}
+                    for to in ("merged_not_live", "completed")],
+          f"the unit starts factory-hook-merged@ on each picker merge, to merged_not_live or completed ({hooks})")
     argv += ["--now", NOW]
     hosts = sorted({s["host"] for s in slots})
     world = {"issues": {"sammasak/herman": [issue(5, 1), issue(6, 2, "agent:pool-ready"), issue(7, 3, "agent:pool-ready")],
@@ -3348,14 +3578,14 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", 0), Prometheus)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         PROM = f"http://127.0.0.1:{server.server_port}"
-        for tool in ("gh", "herdr", "ssh"):
+        for tool in TOOLS:
             f = tmp / "bin" / tool
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
-                     check_transitions, check_records, check_light_review):
+                     check_transitions, check_unmatched, check_records, check_light_review, check_comments_cache):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))

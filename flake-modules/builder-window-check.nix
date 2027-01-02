@@ -1,23 +1,39 @@
 { config, lib, ... }:
 let
   open = [
-    "2026-12-14 11:00:00"
-    "2026-12-16 11:00:00"
+    "2026-12-14 08:30:00"
+    "2026-12-16 08:30:00"
     "2026-12-16 12:00:00"
     "2026-12-18 20:59:59"
   ];
   shut = [
     "2026-12-13 23:59:59"
-    "2026-12-14 10:59:59"
-    "2026-12-16 08:30:00"
-    "2026-12-16 10:59:59"
+    "2026-12-14 08:29:59"
+    "2026-12-16 08:29:59"
     "2026-12-16 21:00:00"
     "2026-12-16 21:00:01"
     "2026-12-16 23:00:00"
     "2026-12-18 21:00:00"
-    "2026-12-19 12:00:00"
-    "2026-12-20 10:00:00"
   ];
+  weekend = {
+    open = [
+      "2026-12-19 11:00:00"
+      "2026-12-19 12:00:00"
+      "2026-12-20 20:59:59"
+    ];
+    shut = [
+      "2026-12-19 10:59:59"
+      "2026-12-19 21:00:00"
+      "2026-12-20 10:00:00"
+    ];
+  };
+  weekdays = {
+    open = [ ];
+    shut = [
+      "2026-12-19 12:00:00"
+      "2026-12-20 10:00:00"
+    ];
+  };
 in
 {
   perSystem =
@@ -100,7 +116,7 @@ in
           lenovo = config.flake.nixosConfigurations.lenovo.config;
           inherit (lenovo.sam.fleet) hosts;
         in
-        map (t: lenovo.systemd.timers.${t}.timerConfig.OnCalendar) (
+        lib.concatMap (t: lib.toList lenovo.systemd.timers.${t}.timerConfig.OnCalendar) (
           lib.filter (
             t:
             lib.hasSuffix "-wake" t
@@ -110,8 +126,11 @@ in
           ) (lib.attrNames lenovo.systemd.timers)
         );
       elapse = "${pkgs.systemd}/bin/systemd-analyze calendar --base-time='2026-12-14 00:00:00'";
-      firstOpen =
-        host: lib.head (lib.toList (nixos host).timers.nix-builder-window.timerConfig.OnCalendar);
+      opensAfter =
+        host:
+        lib.zipLists (wakes host) (
+          lib.toList (nixos host).timers.nix-builder-window.timerConfig.OnCalendar
+        );
       unit =
         host:
         pkgs.writeText "nix-builder-window-${host}.service"
@@ -167,23 +186,23 @@ in
         } || fail "msi: its clients' builds wait on msi's heavy lane"
       '';
       cases =
-        host:
+        host: days:
         lib.concatMapStrings (t: ''
           ${condition host} "${t}" || fail "${host} $TZ: closed at ${t}"
           ${faketime} -f "${t}" ${condition host} || fail "${host} $TZ: manual start refused at ${t}"
-        '') open
+        '') (open ++ days.open)
         + lib.concatMapStrings (t: ''
           if ${condition host} "${t}"; then fail "${host} $TZ: open at ${t}"; fi
           if ${faketime} -f "${t}" ${condition host}; then fail "${host} $TZ: manual start opened at ${t}"; fi
-        '') shut
+        '') (shut ++ days.shut)
         + ''
           grep -qxF 'ExecCondition=${condition host}' ${unit host} || fail "${host}: the unit runs no ExecCondition on a start"
           ${lib.boolToString (lib.hasSuffix " ${builder host} 22" (reach host))} || fail "${host}: the second ExecCondition does not probe the builder's ssh port"
           [ "$(grep '^ExecCondition=' ${unit host})" = "$(printf 'ExecCondition=%s\nExecCondition=%s' '${condition host}' '${reach host}')" ] || fail "${host}: the reachability probe does not run after the time condition, so it could contact the builder outside its window"
           ${lib.boolToString (wakes host != [ ])} || fail "${host}: lenovo sends the builder no wake"
-          ${lib.concatMapStrings (w: ''
-            [[ "$(${elapse} ${lib.escapeShellArg w} | sed -n 's/^ *Next elapse: //p')" < "$(${elapse} ${lib.escapeShellArg (firstOpen host)} | sed -n 's/^ *Next elapse: //p')" ]] || fail "${host}: the window first opens (${firstOpen host}) no later than the builder's wake (${w}), so the probe refuses while it boots"
-          '') (wakes host)}
+          ${lib.concatMapStrings (p: ''
+            [[ "$(${elapse} ${lib.escapeShellArg p.fst} | sed -n 's/^ *Next elapse: //p')" < "$(${elapse} ${lib.escapeShellArg p.snd} | sed -n 's/^ *Next elapse: //p')" ]] || fail "${host}: the window first opens (${p.snd}) no later than the builder's wake (${p.fst}), so the probe refuses while it boots"
+          '') (opensAfter host)}
           ${reachLocal host "40022"} || fail "${host}: the window refused to open with the builder answering"
           if ${reachLocal host "40023"}; then fail "${host}: the window opened with the builder not answering"; fi
           grep -qxF 'RemainAfterExit=true' ${unit host} || fail "${host}: a second start of an open window is not a no-op"
@@ -206,16 +225,16 @@ in
           ${shape}
           for TZ in UTC Europe/Stockholm; do
             export TZ
-            ${cases "lenovo"}
-            ${cases "acer-swift"}
+            ${cases "lenovo" weekend}
+            ${cases "acer-swift" weekend}
             ${dutyCases "lenovo"}
             ${dutyCases "acer-swift"}
-            ${cases "msi-ms7758"}
+            ${cases "msi-ms7758" weekdays}
             ${dutyCases "msi-ms7758"}
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 11:00-20:59 only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 11:00 and at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 08:30-20:59, and to msi Sat and Sun 11:00-20:59 (first at 11:10), only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and, to asus, at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };

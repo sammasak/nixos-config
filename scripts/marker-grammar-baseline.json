@@ -2,6 +2,6 @@
   "pkgs/exec-pool-push-filter/push_filter.py": 1,
   "pkgs/factory-outcomes/factory_outcomes.py": 4,
   "pkgs/factory-pick/factory_pick.py": 3,
-  "scripts/prove-pr.py": 2,
+  "scripts/prove-pr.py": 1,
   "scripts/shipping-metrics.py": 2
 }

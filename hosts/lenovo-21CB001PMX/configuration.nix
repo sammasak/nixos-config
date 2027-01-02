@@ -6,6 +6,25 @@
 }:
 let
   slots = map (n: "dev${toString n}") (lib.range 1 config.sam.workers.slots);
+  window =
+    h: minute:
+    let
+      inherit (config.sam.fleet.hosts.${h}) power;
+      at =
+        s:
+        let
+          t = map lib.toIntBase10 (lib.splitString ":" (lib.last (lib.splitString " " s)));
+        in
+        lib.head t * 60 + lib.last t;
+      hour = lib.fixedWidthNumber 2;
+      spec =
+        wake:
+        "${lib.head (lib.splitString " " wake)} ${hour ((at wake - minute + 59) / 60)}..${
+          hour ((at power.off - 120 - 45 - minute) / 60)
+        }:${hour minute}/15";
+      specs = map spec (lib.toList power.wake);
+    in
+    if lib.length specs == 1 then lib.head specs else specs;
 in
 {
   imports = [
@@ -217,13 +236,13 @@ in
     assistant.notes.serve = true;
     deployUnits = {
       enable = true;
-      deployerCalendar = "*-*-* 09..19:07/15";
+      deployerCalendar = "*-*-* *:07/15";
       hosts = {
-        acer-swift.calendar = "*-*-* 09..19:00/15";
-        msi-ms7758.calendar = "Mon-Fri 11..16:10/15";
-        asus-b460m.calendar = "Mon-Fri 11..16:05/15";
+        acer-swift.calendar = "*-*-* *:00/15";
+        msi-ms7758.calendar = window "msi-ms7758" 10;
+        asus-b460m.calendar = window "asus-b460m" 5;
         black-pi = {
-          calendar = "*-*-* 09..19:02/15";
+          calendar = "*-*-* *:02/15";
           needs = [ "msi-ms7758" ];
           needsOnlyToBuild = true;
         };

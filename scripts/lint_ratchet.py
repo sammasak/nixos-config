@@ -261,7 +261,8 @@ def glue(path: str, text: str) -> Counter:
 
 def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
     """A row whose path is gone, or one this diff adds or edits at or below the file's count at base: it grants
-    nothing. A row as base has it stands, above a fallen count too; a row main dropped that a merge brings back is
+    nothing; or below the file's count now: the next commit reads it as its base's row, under the count it must hold
+    (#1953). A row as base has it stands, above a fallen count too; a row main dropped that a merge brings back is
     one this diff adds."""
     problems = []
     listed = allowed(base)
@@ -269,11 +270,13 @@ def stale_allowances(allow: dict[tuple[str, str], int], base: str) -> list[str]:
         if not present(path):
             problems.append(f"{ALLOW}/{path}.allow: {path} is gone, drop its row file")
             continue
-        if listed.get((path, cat)) != ceiling and ceiling <= (
-                then := glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0):
-            problems.append(f"{ALLOW}/{path}.allow: {cat} ceiling {ceiling} at or below {then} at {base[:12]}, "
-                            f"{'edited' if (path, cat) in listed else 'not in its rows there'}, grants nothing: "
-                            "drop its row")
+        if listed.get((path, cat)) != ceiling and (ceiling <= (
+                then := glue(path, blob(base, path))[cat] if verified(f"{base}:{path}") else 0)
+                or ceiling < (now := glue(path, head_text(path))[cat])):
+            problems.append(f"{ALLOW}/{path}.allow: {cat} ceiling {ceiling} " + (
+                f"at or below {then} at {base[:12]}, "
+                f"{'edited' if (path, cat) in listed else 'not in its rows there'}, grants nothing: drop its row"
+                if ceiling <= then else f"below {now} now: raise it to {now} or drop its row"))
     return problems
 
 
@@ -314,13 +317,15 @@ def glue_check(files: list[str]) -> int:
                 top = path.split("/", 1)[0] if "/" in path else "."
                 totals += Counter({cat if path.endswith(".nix") else f"{top}-{cat}": n
                                    for cat, n in glue(path, read(path)).items()})
-        for cat, n in sorted(totals.items()):
+        for cat, n in [*sorted(totals.items()), ("allow-rows", len(allow)), ("allow-ceiling", sum(allow.values()))]:
             print(f"totals {cat}: {n}")
     for line in problems:
         print(line, file=sys.stderr)
     if problems:
-        print(f"lint-ratchet glue: {len(problems)} problem(s); reduce the file, or add a {ALLOW}/<path>.allow row with "
-              "its category, count, issue or ADR and retirement", file=sys.stderr)
+        print(f"lint-ratchet glue: {len(problems)} problem(s); replace the glue, in this order: an upstream option, a "
+              "typed option, a systemd or Linux primitive, or nothing (the deglue skill). Only as an exception that "
+              f"needs an issue: a {ALLOW}/<path>.allow row with its category, count, #issue or ADR and retirement",
+              file=sys.stderr)
         return 1
     print(f"lint-ratchet glue: {len(scope)} changed file(s) checked against {base[:12]}")
     return 0

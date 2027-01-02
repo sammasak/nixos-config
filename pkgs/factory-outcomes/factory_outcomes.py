@@ -239,6 +239,9 @@ METRICS = {
     "factory_state_unassigned_oldest_seconds": "Age in its state of the oldest unassigned item in each state, 0 when "
     "none.",
     "factory_free_slots": "Free picker slots that take each job kind.",
+    "factory_slot_since_timestamp_seconds": "Per --slots slot, when it took its open job, else when it was last freed, "
+    "0 when no transition says; labelled with its busy, free, stuck or off state, whether its window is open or "
+    "closed, and the open job's kind and item.",
     "factory_slot_host_deployed_info": "1 per picker slot host with a deploy record, labelled with its deployed sha.",
     "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
     "no pull request (any state) at their tip commit.",
@@ -254,6 +257,13 @@ METRICS = {
     "item than the one that launched them.",
     "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
     "launched and closed items and its start (UTC).",
+    "factory_github_rate_remaining": "Requests left in the current window of a GitHub API rate limit (core: REST, "
+    "graphql) of the owner's login, from the X-Ratelimit headers of one real call each on the deployer.",
+    "factory_github_rate_read_up": "1 when both calls answered, a 403 included, with whole rate headers, else 0; "
+    "apart from factory_outcomes_source_failed, which holds the picker's WIP count unknown.",
+    "factory_github_rate_used": "Requests spent in the current window of that GitHub API rate limit.",
+    "factory_github_rate_limit": "Requests a window of that GitHub API rate limit allows.",
+    "factory_github_rate_reset_timestamp_seconds": "Unix time that window resets.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
     "factory_outcomes_source_truncated": "1 when the page cap stopped before the window's end or, for "
     "<repo>-issue-timeline, an issue's timeline passed 100 items and was left out, else 0.",
@@ -522,6 +532,26 @@ def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) 
         raise RuntimeError(f"gh api graphql {repo}: rc {r.returncode}: {r.stderr.strip()[-300:]}")
     repository: dict[str, Any] = json.loads(r.stdout)["data"]["repository"]
     return repository
+
+
+def headed(resource: str, *argv: str) -> tuple[float, float, float, float]:
+    cmd = ["gh", "api", "-i", *argv]
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 20))
+    head = {k.lower(): v for k, _, v in (line.partition(": ") for line in
+                                         itertools.takewhile(bool, r.stdout.splitlines()[1:]))}
+    if head.get("x-ratelimit-resource") != resource:
+        raise RuntimeError(f"gh api {argv[0]}: rc {r.returncode}, no {resource} headers: {r.stderr.strip()[-300:]}")
+    left, cap, reset, used = (float(head[f"x-ratelimit-{k}"]) for k in ("remaining", "limit", "reset", "used"))
+    if not 0 <= left <= cap or cap <= 0:
+        raise ValueError(f"gh api {argv[0]}: {resource} remaining {left} outside 0..{cap}")
+    return left, cap, reset, used
+
+
+def rate(owner: str) -> dict[str, tuple[float, float, float, float]]:
+    """Remaining, limit, reset and used of the owner's core and graphql rate limits, from the headers of one real
+    call each, a refused one included: gh api rate_limit read 4767 core left while calls got 403 with 0 (#2677)."""
+    return {"core": headed("core", f"users/{owner}"),
+            "graphql": headed("graphql", "graphql", "-f", "query={viewer{login}}")}
 
 
 def mine(nodes: list[dict[str, Any]], login: str) -> list[dict[str, Any]]:
@@ -803,6 +833,21 @@ def free_by_kind(states: dict[tuple[str, str], str], picked: list[dict[str, Any]
             for k in dict.fromkeys(k for e in picked for k in e.get("kinds", []))}
 
 
+def slot_since(states: dict[tuple[str, str], str], picked: list[dict[str, Any]], state: State, now: datetime
+               ) -> list[tuple[dict[str, str], float]]:
+    """Per --slots slot: its state (off when its worker reports nothing), its window at `now` as the picker's
+    windowed() reads it, and, unless free or off, the kind and item of its open job, with the time from state.jobs."""
+    found = []
+    for e in picked:
+        host, slot = e["host"], e["slot"]
+        sid, st = f"{host}-{slot}", states.get((host, slot), "off")
+        kind, since = state.jobs.get(sid, ("", 0.0))
+        item = state.cycles.get(sid, ("", 0.0))[0] if st in ("busy", "stuck") else ""
+        found.append(({"host": host, "slot": slot, "state": st, "window": "closed" if windowed(e, now) is None
+                       else "open", "kind": kind if item else "", "item": item}, since))
+    return found
+
+
 def unassigned(current: dict[str, Item], tasks: list[dict[str, str]]) -> dict[str, Item]:
     """The items not on hold that no worker_task_info names: repo#N or repo!N by its repo and number N."""
     named = {(t.get("repo", ""), t.get("issue", "")) for t in tasks}
@@ -883,6 +928,7 @@ class State:
     cycles: dict[str, tuple[str, float]] = field(default_factory=dict)
     mismatched: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     cursor: str = ""
+    jobs: dict[str, tuple[str, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -938,7 +984,9 @@ def load_state(path: pathlib.Path) -> State:
                       ((k, typed(v, list)) for k, v in typed(data.get("cycles") or {}, dict).items())},
                      {k: (typed(a, str), typed(b, str), float(typed(t, NUM))) for k, (a, b, t) in
                       ((k, typed(v, list)) for k, v in typed(data.get("mismatched") or {}, dict).items())},
-                     typed(data.get("cursor") or "", str))
+                     typed(data.get("cursor") or "", str),
+                     {k: (typed(e, str), float(typed(t, NUM))) for k, (e, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("jobs") or {}, dict).items())})
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -948,7 +996,7 @@ def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
                        "unattended": state.unattended, "same": sorted(state.same), "cycles": state.cycles,
-                       "mismatched": state.mismatched, "cursor": state.cursor}, sort_keys=True)
+                       "mismatched": state.mismatched, "cursor": state.cursor, "jobs": state.jobs}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -1022,8 +1070,11 @@ def cycle(state: State, lines: list[tuple[float, str]]) -> None:
         sid, item = f.get("slot", ""), f.get("item", "")
         if f.get("result") != "transition" or not sid:
             continue
+        if f.get("to") == "free":
+            state.jobs[sid] = ("", at)
         if f.get("from") == "free":
             state.cycles[sid] = (item, at)
+            state.jobs[sid] = (f.get("event", ""), at)
         elif f.get("to") == "free" and sid in state.cycles:
             launched, start = state.cycles.pop(sid)
             if item != launched:
@@ -1346,6 +1397,17 @@ def main(argv: list[str] | None = None) -> int:
                             ("factory_pool_recent_branch_without_pr_oldest_seconds", now.timestamp() - min(
                                 (h for h in heads if now.timestamp() - h < 14 * 24 * 3600), default=now.timestamp()))):
             out.add(name, value, repo=repo)
+    try:
+        limits = rate(a.owner)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        print(f"factory-outcomes: github rate: {e}", file=sys.stderr)
+        limits = {}
+    out.add("factory_github_rate_read_up", 1 if limits else 0)
+    for resource, (left, cap, reset, used) in limits.items():
+        out.add("factory_github_rate_remaining", left, resource=resource)
+        out.add("factory_github_rate_used", used, resource=resource)
+        out.add("factory_github_rate_limit", cap, resource=resource)
+        out.add("factory_github_rate_reset_timestamp_seconds", reset, resource=resource)
     picked = json.loads(pathlib.Path(a.slots).read_text())
     listed = {(e["host"], e["slot"]) for e in picked}
     read_slots = transitions(state.cursor, epoch(a.await_since))
@@ -1363,6 +1425,9 @@ def main(argv: list[str] | None = None) -> int:
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:
+        for labels, since in slot_since(slot_states(work, tasks, claims(state.items), listed, cpu, waiting), picked,
+                                        state, now):
+            out.add("factory_slot_since_timestamp_seconds", since, **labels)
         for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu), picked,
                                            now).items()):
             out.add("factory_free_slots", n, kind=kind)

@@ -143,6 +143,24 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
+      - alert: FactoryQueueEmpty
+        expr: |
+          sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable"}) == 0
+            and on () count(count by (repo) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills"})) == 3
+            and on () time() - max(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}) < 15 * 60
+        for: 15m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+          team: shipping
+          notify: owner
+        annotations:
+          summary: 'The factory has no work left: 0 ready, 0 running, 0 open PRs. {{ with query "sum(factory_state_items{job=\"node-exporter\",repo=~\"herman|nixos-config|skills\",state=\"hold\"})" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} issues are on hold.'
+          description: 'For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. {{ with query "sum(factory_state_items{job=\"node-exporter\",repo=~\"herman|nixos-config|skills\",state=\"hold\"})" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} issues are on hold. File or release work to restart the factory.'
+          query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
       - alert: FactoryStateUnassigned
         expr: |
           factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60

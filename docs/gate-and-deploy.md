@@ -7,7 +7,7 @@ The detail behind CLAUDE.md's command list (Build & Deploy Commands). The schedu
 
 The full gate runs on main only, on acer (below). Before merging a risky change, `just check-commit <40-hex sha>
 <check>...` builds the named `checks.x86_64-linux.<check>` of the pushed commit on acer and posts a commit status
-each; a host's toplevel is `deploy-activate-<host>`. It first copies the commit's flake inputs to the builder with
+each, exiting 1 if any failed; a host's toplevel is `deploy-activate-<host>`. It first copies the commit's flake inputs to the builder with
 `nix flake archive --to ssh-ng://deploy@<builder>`: the builder's deploy user has no GitHub key, so a private `git+ssh`
 input pinned to a rev no store has yet (paddock after #1724) could not be fetched there. The recipe takes no work lock:
 it runs `nix build` over ssh as `deploy`. The check `checks.x86_64-linux.pre-push` (`just check-commit <sha> pre-push`)
@@ -15,6 +15,31 @@ runs three of the pre-push hook's steps on the commit's own tree: the format che
 deadnix) and `nixos-lint-shell` (shellcheck). Statix, deadnix and shellcheck come from devenv.lock's nixpkgs, as in the
 hook; the formatter is the flake's own, as in `nix fmt`. The hook's other steps, secrets-verify among them, and the
 commit-msg rules are not in it (#1754).
+
+## Other commands
+
+- `devenv tasks run nixos:qa` runs every gate: lints, secrets-verify, the probe, then the tests; on asus the slowest
+  tests run side by side. Most gates also have their own `nixos:*` task, listed with descriptions in devenv.nix `tasks`.
+- `devenv tasks run nixos:workers-eval-test` runs `scripts/test-workers-eval.py`; run it only so (it needs caddy and
+  nft on PATH), never as bare python.
+- `just check-commit` builds on `CHECK_BUILDER`, the Justfile's `check-builder`, acer-swift unless the caller's
+  environment sets it.
+- `nix fmt` runs nixfmt over every `.nix` file except the `flake-modules/hosts.nix` table; nixos:qa runs it in CI mode
+  (`nixos:fmt-check`).
+- One host by hand: `nix build .#nixosConfigurations.<hostname>.config.system.build.toplevel --no-link`. The QEMU
+  proof is a package, not a check: `nix build -L .#packages.x86_64-linux.rf-hwsim-dataplane`.
+- `just switch [HOST]` (plain nixos-rebuild), `just build [HOST]` and `just diff [HOST]` (nh: the package diff vs the
+  running system), and `audit-candidate`, default `HOST` to the machine they run on: the Justfile's `host` variable maps
+  lenovo's hostname to its flake attribute. `deploy` and `dry-activate` always need it. `just switch` writes no
+  deploy record.
+- `just deploy HOST`: the nodes are `flake-modules/hosts.nix`'s entries, and a host with a power window
+  (`modules/core/fleet.nix`) deploys only inside it (the deploy units, below). black-pi is aarch64: evaluated but not
+  built on x86 hosts (the Pis, below).
+- `just dry-activate HOST` builds and copies like a deploy, then prints the units a switch would
+  stop/restart/reload/start and the closure diff vs the running system; it activates nothing, and exits non-zero when
+  the dry activation fails (it reruns it: deploy-rs ignores the status).
+- `just role-vm-test [BREAK=1]` boots the runtime-host role in QEMU (msi only); `BREAK=1` must fail. The VM tests are
+  flake checks, so the gate boots them when their inputs change.
 
 ## Hooks
 
@@ -74,9 +99,10 @@ label, a ready mark or a merge is not on that site and needs a host with a login
 
 lenovo deploys every other host with one oneshot per host, `deploy-<host>.service`, and its timer
 (`modules/homelab/deploy-units.nix`; calendars in `homelab.deployUnits.hosts` on lenovo: every 15 min by day, so
-each run takes main as it is, every PR merged since the last good deploy in one batch (#2320); acer 09:00 to 19:45 (after the fleet night, which ends 08:30), so a slow
-last run ends before the 21:00 quiet, black-pi 09:02 to 19:47 every day, msi and asus Mon-Fri 09:10 and 09:05 to 16:55 and 16:50, each last run's 2 h bound at least two hours before
-power-off; nights run no deploy; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those two timers keep their hours and run every day, weekends included). acer's unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633); every other unit, lenovo's too, deploys acer's last good sha (`deploy-due --follow acer-swift`), so a batch reaches acer first, and only once gh says it is ahead of the host's own, so no host moves back (#2320). Each runs with deploy-rs (`--skip-checks`;
+each run takes main as it is, every PR merged since the last good deploy in one batch (#2320); acer at :00 and black-pi at :02 around the clock, the night
+included (#2672), msi and asus from 09:10 and 09:05 on their power window's wake days to a last run whose 2 h bound, the lane's wait and the deploy, ends by
+power-off (09:10 to 18:55 and 09:05 to 18:50 with a 21:00 power-off; msi also Saturday and Sunday 11:10 to 18:55 after its 11:00 weekend wake, #2676), derived from `sam.fleet.hosts.<h>.power`; at night only acer, black-pi and lenovo deploy, and no reboot timer fires (08:20 to 20:20); one host is deployed and read at a time, its live reading
+included: each unit holds `/run/deploy-active/<host>` as its RuntimeDirectory and starts only while `/run/deploy-active` is empty (`ConditionDirectoryNotEmpty=!`), and each is ordered after acer's, lenovo's after every other's, so a deploy fired while one it is ordered after runs waits for it to end and then checks the condition, and one fired while any other runs skips its run, which its next timer run retries; while a host is on duty, `sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays`, those two timers keep their hours and run every day, weekends included). acer's unit deploys origin/main's head, resolved by `git ls-remote` and pinned as `?rev=` (`deploy-due --run`; `?ref=main` came from nix's fetcher cache, up to an hour stale, #1633); every other unit, lenovo's too, deploys acer's last good sha (`deploy-due --follow acer-swift`), so a batch reaches acer first, and only once gh says it is ahead of the host's own, so no host moves back (#2320). Each runs with deploy-rs (`--skip-checks`;
 magic rollback; logs in as `deploy`) as lukas in `system-nixwork.slice` (6G, no swap, OOMScoreAdjust -500, 2 h), behind
 the deploy lane `/run/deploy/lane.lock`, so two deploys or a deploy and a dry-activate never share the slice's 6G
 (#1594). Its conditions skip it, with the reason in `journalctl -u deploy-<host>` and no page: the host or a host it
@@ -96,7 +122,7 @@ per failure streak (`homelab.failurePages`; its pager's condition `deploy-due --
 pager has run since the last good deploy's `<host>.sha`, so an hourly acer failing all day pages once, #1876) and is
 not restarted. `just deploy HOST` starts the unit now and waits for its result
 (`sudo systemctl start --wait deploy-HOST.service`); lenovo, the deployer, has the same unit
-with its timer from `homelab.deployUnits.deployerCalendar` (every 15 min, 09:07 to 19:52, seven minutes after acer's; its canary holds it only while acer's unit is failed), also run by `just deploy lenovo`, which deploys acer's last good sha over loopback and writes its deploy record
+with its timer from `homelab.deployUnits.deployerCalendar` (every 15 min around the clock, seven minutes after acer's; its canary holds it only while acer's unit is failed), also run by `just deploy lenovo`, which deploys acer's last good sha over loopback and writes its deploy record
 (a `just switch` writes none, so HostBehindMain reads lenovo from its last `just deploy`); no switch restarts a
 running deploy unit (`restartIfChanged = false`). `just dry-activate
 HOST` runs deploy-rs `--dry-activate` and the toplevel's evaluation in a transient unit in the same slice, under the

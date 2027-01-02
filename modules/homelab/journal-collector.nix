@@ -38,6 +38,7 @@ let
       pageTopic
       improvementsTopic
       coordinatorTopic
+      "homelab-owner"
     ]
     ++ watchdogTopics
   );

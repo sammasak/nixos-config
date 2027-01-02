@@ -92,7 +92,7 @@ tests:
           - labels: 'paddock:time_per_output_token_seconds:stable_p50_7d{node="asus-b460m"}'
             value: 0.025
     alert_rule_test:
-      - eval_time: 36h
+      - eval_time: 35h
         alertname: PaddockDecodeSlow
         exp_alerts:
           - exp_labels: {severity: warning, team: homelab, node: asus-b460m, gen_ai_request_model: Nail-Qwen4-35B-A3B}
@@ -121,7 +121,7 @@ tests:
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
         values: '0+10x900'
     alert_rule_test:
-      - eval_time: 14h
+      - eval_time: 11h
         alertname: PaddockDecodeSlow
         exp_alerts: []
 
@@ -144,6 +144,6 @@ tests:
       - series: 'gen_ai_server_time_per_output_token_seconds_count{job="paddock",node="asus-b460m",gen_ai_request_model="Nail-Qwen4-35B-A3B"}'
         values: '0+10x900'
     alert_rule_test:
-      - eval_time: 14h
+      - eval_time: 11h
         alertname: PaddockDecodeSlow
         exp_alerts: []
