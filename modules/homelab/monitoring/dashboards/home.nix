@@ -26,6 +26,7 @@ let
     ''sum(sum_over_time({observer="harness",event_name="api_request"} | json | unwrap attributes_cost_usd | __error__="" [${range}]))'';
   pages = [
     (link "Factory map" "/d/factory-map")
+    (link "Factory throughput" "/d/factory-throughput")
     (link "Factory workers" "/d/factory-workers")
     (link "Project" "/d/project")
     (link "Fleet" "/d/fleet")

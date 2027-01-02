@@ -277,6 +277,21 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: find where the work waits on the review, mergeable and merged_not_live cards, then grade, merge or deploy it."
+      - alert: FactoryThroughputLow
+        expr: |
+          sum(factory_prs_delivered_24h{job="node-exporter"}) < @THROUGHPUT_LOW@ * sum(avg_over_time(factory_prs_delivered_24h{job="node-exporter"}[7d]))
+            and on () time() - max(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}) < 20 * 60
+        for: 6h
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "The factory delivered {{ $value }} PRs in 24 h, under @THROUGHPUT_LOW_PERCENT@ % of its 7-day average"
+          description: "For 6 h factory_prs_delivered_24h, the deploy repository's PRs whose delivery finished in 24 h, has been under @THROUGHPUT_LOW_PERCENT@ % of its own average over 7 days while factory-outcomes wrote under 20 min ago: throughput is dropping. The throughput page shows which stage slowed: slots, queues, waiting, lead time, tokens or quotas."
+          query: 'sum(factory_prs_delivered_24h{job="node-exporter"}) and on () sum(avg_over_time(factory_prs_delivered_24h{job="node-exporter"}[7d]))'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorythroughputlow"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-throughput"
+          next_action: "Coordinator: open the throughput page, find the panel that fell with delivery, and act on its limit."
       - alert: FactoryFixRoundsOverBound
         expr: |
           sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d]))

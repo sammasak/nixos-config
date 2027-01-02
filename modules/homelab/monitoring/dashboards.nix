@@ -77,6 +77,7 @@ in
       jsonFiles ./dashboards
       // {
         "factory-limits.json" = import ./dashboards/factory-limits.nix { inherit lib; };
+        "factory-throughput.json" = import ./dashboards/factory-throughput.nix { inherit lib; };
         "factory-map.json" = import ./dashboards/factory-map.nix { inherit lib; };
         "factory-workers.json" = import ./dashboards/factory-workers.nix { inherit lib; };
         "factory-work-item.json" = import ./dashboards/factory-work-item.nix { inherit lib; };

@@ -331,6 +331,13 @@ in
     }
     {
       type = "link";
+      title = "Throughput over time";
+      url = "/d/factory-throughput";
+      icon = "dashboard";
+      keepTime = false;
+    }
+    {
+      type = "link";
       title = "What the states mean";
       url = doc;
       icon = "doc";
