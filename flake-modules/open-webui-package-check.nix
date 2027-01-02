@@ -20,8 +20,12 @@ in
             pkg.version == "0.14.3"
           ) "open-webui-package: version ${pkg.version}, not 0.14.3";
           assert lib.assertMsg (
-            pkg.drvPath == (inputs.open-webui.overlays.default acer.pkgs { }).open-webui.drvPath
+            pkg.drvPath == ((inputs.open-webui.overlays.default acer.pkgs { }).open-webui.override {
+              buildNpmPackage = args: acer.pkgs.buildNpmPackage (args // { preferLocalBuild = true; });
+            }).drvPath
           ) "open-webui-package: the overlay's openWebui is not the fork's package";
+          assert lib.assertMsg pkg.frontend.preferLocalBuild
+            "open-webui-package: the frontend may leave acer for a smaller builder";
           assert lib.assertMsg (
             "${pkg.drvAttrs.src}" == "${import "${inputs.open-webui}/nix/source.nix" { inherit lib; }}"
           ) "open-webui-package: the source is not the fork's tree";

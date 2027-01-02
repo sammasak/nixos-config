@@ -39,7 +39,9 @@ let
           src = inputs.pi-harness;
           inherit (inputs.pi-harness) rev;
         };
-        openWebui = (inputs.open-webui.overlays.default final { }).open-webui;
+        openWebui = (inputs.open-webui.overlays.default final { }).open-webui.override {
+          buildNpmPackage = args: final.buildNpmPackage (args // { preferLocalBuild = true; });
+        };
         openWebuiMaps = (inputs.open-webui.overlays.default final { }).open-webui-maps;
         openWebuiSettings = import "${inputs.open-webui}/nix/settings/render.nix" {
           inherit (final) lib formats;
