@@ -347,8 +347,8 @@ First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` 
 
 Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
 one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
-origin/main to the host that is behind. msi's deploy timer runs 09 to 16:10 on weekdays and 12 to 16:10 at weekends
-(09 to 16:10 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
+origin/main to the host that is behind. msi's deploy timer runs 09:10 to 18:55 on weekdays and 11:10 to 18:55 at
+weekends (09:10 to 18:55 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
 still works as a slot overnight on the older sha, which is the hazard.
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
