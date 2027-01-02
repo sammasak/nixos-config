@@ -157,7 +157,18 @@ let
     "51" = "Waiting for the coordinator to merge it into main";
     "61" = "Merged: waiting for a deploy to its host";
     "62" = "Deployed: waiting for a live reading on the host";
-    "71" = "Held on purpose; the reason is on the issue, not exported";
+    "71" = "Held on purpose: the reasons are in Why items are on hold";
+  };
+  holdText = {
+    epic = "An epic: its parts are the work";
+    question = "A question for the owner";
+    needs-owner = "Needs the owner";
+    blocked = "Blocked, by its class label";
+    tracking = "Tracks other work";
+    held = "Held by the picker, see its Held line";
+    unparsed = "A worker's closing line the picker could not parse";
+    blocked-by = "Waits for another issue (Blocked-by)";
+    none = "No reason recorded: a defect";
   };
   oldest = "max by (state) (factory_state_oldest_seconds{${mine}})";
   load = "${oldest} / on (state) (${limitVector})";
@@ -450,8 +461,7 @@ in
             | Missing | Who should write it |
             | --- | --- |
             | The plan's token limit for Codex, and how much of it is used | no exporter reads it: **limit not known** |
-            | Why an item is on hold | factory-outcomes |
-            | Changes with no issue (unlinked) | factory-outcomes |
+            | A stop label on a PR, not on its issue | factory-outcomes |
             | Cost of Codex and gateway tokens | the harness telemetry |
 
             The states and their limits come from [docs/factory-states.md](${doc}) by way of the [state machine map](/d/factory-map).
@@ -731,7 +741,7 @@ in
       (section "Where work is stuck and why" 36)
       (
         sheet "Work item states against their limits, with the reason"
-          "One row per work item state, the most overdue first: how many items are in it, how many of them no worker holds, how long the oldest has waited, the state's limit, and why the items wait. The reason is worked out from free slots, worker claims, the heavy lock and deploy records; it is the likeliest cause for the state, not a reading of each item."
+          "One row per work item state, the most overdue first: how many items are in it, how many of them no worker holds, how many are a pull request with no closing issue, how long the oldest has waited, the state's limit, and why the items wait. The reason is worked out from free slots, worker claims, the heavy lock and deploy records; it is the likeliest cause for the state, not a reading of each item."
           (grid 0 37 24 9)
           [
             (table "A" "sum by (state) (factory_state_items{${mine}})")
@@ -740,12 +750,14 @@ in
             (table "D" limitVector)
             (table "E" load)
             (table "F" reasons)
+            (table "G" "sum by (state) (factory_state_unlinked_items{${mine}})")
           ]
           (
             [ "state" ]
             ++ map (r: "Value #${r}") [
               "A"
               "B"
+              "G"
               "C"
               "D"
               "E"
@@ -781,6 +793,14 @@ in
               (prop "custom.width" 110)
               (prop "noValue" "not counted")
             ])
+            (measure "Value #G" "No issue"
+              "Of those, pull requests with no closing issue (unlinked): nothing on an issue tracks them."
+              "none"
+              [
+                (prop "custom.width" 110)
+                (prop "noValue" "not counted")
+              ]
+            )
             (measure "Value #C" "Oldest" "How long the oldest item has been in the state." "s" [
               (prop "custom.width" 110)
               (prop "decimals" 0)
@@ -832,13 +852,49 @@ in
           };
         }
       )
-      (section "Queue ages" 46)
+      (lib.recursiveUpdate
+        (sheet "Why items are on hold"
+          "The items of the On hold row above, per reason: the issue's class label (epic, question, needs-owner, blocked, tracking), else the newest Held, Unparsed or Blocked-by line among the owner's last comments, which may be an earlier hold's. No reason recorded is a defect (docs/factory-states.md). A held issue with an open pull request counts in that pull request's state, not here; a stop label on a pull request is not read. Empty when nothing is on hold, or when the repository's issues or pull requests were not read whole; Items on hold beside it tells the two apart."
+          (grid 0 46 16 7)
+          [ (table "A" "sum by (reason) (factory_hold_items{${mine}}) > 0") ]
+          [
+            "reason"
+            "Value"
+          ]
+          [
+            (byName "reason" [
+              (prop "displayName" "Why it is on hold")
+              (prop "custom.align" "left")
+              (prop "mappings" [
+                {
+                  type = "value";
+                  options = lib.mapAttrs (_: text: { inherit text; }) holdText;
+                }
+              ])
+            ])
+            (measure "Value" "Items" "Issues on hold for this reason." "none" [
+              (prop "custom.width" 110)
+            ])
+          ]
+        )
+        {
+          fieldConfig.defaults.noValue = "nothing on hold, or the issue read failed";
+        }
+      )
+      (tile "Items on hold"
+        "Items on hold, summed over every reason and the selected repositories; it equals the On hold row above. 0 means nothing is on hold; no value means no selected repository was read whole, so the reasons beside it are unknown. A repository whose read failed is left out of the sum."
+        (grid 16 46 8 7)
+        "none"
+        "sum(factory_hold_items{${mine}})"
+        { fieldConfig.defaults.noValue = "issue read failed or cut"; }
+      )
+      (section "Queue ages" 53)
       {
         type = "bargauge";
         title = "Oldest item in each state";
         description = "How long the oldest item has been in each work item state. The limits differ per state, so the bars are not coloured; the table above holds each against its own limit.";
         datasource = prom;
-        gridPos = grid 0 47 12 8;
+        gridPos = grid 0 54 12 8;
         targets = [ (instant "A" oldest "{{state}}") ];
         fieldConfig = {
           defaults = {
@@ -875,7 +931,7 @@ in
       lib.imap0
         (
           i: t:
-          tile t.title t.description (grid (12 + lib.mod i 2 * 6) (47 + i / 2 * 4) 6 4) "s" t.expr {
+          tile t.title t.description (grid (12 + lib.mod i 2 * 6) (54 + i / 2 * 4) 6 4) "s" t.expr {
             fieldConfig.defaults.decimals = 0;
           }
         )
