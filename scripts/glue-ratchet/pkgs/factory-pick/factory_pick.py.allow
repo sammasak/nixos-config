@@ -31,3 +31,4 @@ python	+14	#2595	the Lingering: count of an idle-restart its ExecCondition skipp
 python	+9	#2624	the light-review slot kind: a review alone, of a skills PR or a nixos-config PR whose files, read for it, are each prove-pr's PROSE, for a slot too small for a host evaluation (asus, #2624); retire with the base row
 python	+1	#2293	FLOOR, the ADR 0104 stage-floor paths PROTECTED misses, shared with prove-pr (#2293); retire with the base row
 python	+9	#2140	the --hooks file of {machine, from, to, unit} handed to fire(), a malformed one logged and none started (#2140); retire with the base row
+python	+3	#2677	the count of gh calls a pass makes, one line per pass, so calls per pass times passes per hour can be read from the journal before a faster tick (#2677 step 2); retire with the base row

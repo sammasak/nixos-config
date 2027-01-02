@@ -438,6 +438,14 @@ def check_modes(tmp):
     for args in [(), ("--repo", "o/r;rm")]:
         r = run(tmp, world, args=args)
         check(r.rc != 0 and not r.calls, f"--repo {args[1:] or 'missing'} is refused before any call ({r.rc})")
+    gh = lambda r: sum(c[0] == "gh" for c in r.calls)
+    r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 0 and gh(r) > 1 and r.err.splitlines()[-1] == f"factory-pick: {gh(r)} gh calls this pass",
+          f"a pass ends with one line naming the gh calls it made ({r.rc}, {gh(r)} calls, {r.err[-300:]})")
+    r = run(tmp, {**world, "fail": {"gh": ["issues?state=open"]}}, slots=[slot("dev1")], args=APPLY)
+    check(r.rc == 1 and gh(r) > 0 and r.err.splitlines()[-1].endswith(f"pass stopped after {gh(r)} gh calls"),
+          f"a pass stopped on a failed read names the gh calls it made, the failed one included "
+          f"({r.rc}, {gh(r)} calls, {r.err[-300:]})")
 
 
 def check_claims(tmp):
