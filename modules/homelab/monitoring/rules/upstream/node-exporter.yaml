@@ -98,7 +98,7 @@ groups:
           description: 'Filesystem on {{ $labels.device }}, mounted on {{ $labels.mountpoint }}, at {{ $labels.instance }} has only {{ printf "%.2f" $value }}% available space left and is filling up. Run df -h {{ $labels.mountpoint }} and du -xsh {{ $labels.mountpoint }}/* 2>/dev/null | sort -h | tail on {{ $labels.node }}; for /nix/store, nix-store --gc as root frees only paths no generation holds (old generations stay until removed on purpose).'
           query: |-
             (
-              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 15
+              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemSpaceFillingUp.warning@
             and
               predict_linear(node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""}[6h], 24*60*60) < 0
             and
@@ -108,7 +108,7 @@ groups:
           summary: Filesystem is predicted to run out of space within the next 24 hours.
         expr: |-
           (
-            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 15
+            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemSpaceFillingUp.warning@
           and
             predict_linear(node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""}[6h], 24*60*60) < 0
           and
@@ -122,7 +122,7 @@ groups:
           description: 'Filesystem on {{ $labels.device }}, mounted on {{ $labels.mountpoint }}, at {{ $labels.instance }} has only {{ printf "%.2f" $value }}% available space left and is filling up fast. Run df -h {{ $labels.mountpoint }} and du -xsh {{ $labels.mountpoint }}/* 2>/dev/null | sort -h | tail on {{ $labels.node }}; for /nix/store, nix-store --gc as root frees only paths no generation holds (old generations stay until removed on purpose).'
           query: |-
             (
-              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 10
+              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemSpaceFillingUp.critical@
             and
               predict_linear(node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""}[6h], 4*60*60) < 0
             and
@@ -132,7 +132,7 @@ groups:
           summary: Filesystem is predicted to run out of space within the next 4 hours.
         expr: |-
           (
-            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 10
+            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemSpaceFillingUp.critical@
           and
             predict_linear(node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""}[6h], 4*60*60) < 0
           and
@@ -146,7 +146,7 @@ groups:
           description: 'Filesystem on {{ $labels.device }}, mounted on {{ $labels.mountpoint }}, at {{ $labels.instance }} has only {{ printf "%.2f" $value }}% available space left. Run df -h {{ $labels.mountpoint }} and du -xsh {{ $labels.mountpoint }}/* 2>/dev/null | sort -h | tail on {{ $labels.node }}; for /boot (or /boot-nix on the dual-boot hosts), du -sh /boot/*/nixos/* /boot-nix/* 2>/dev/null shows the kernels old generations keep (nix-env --list-generations -p /nix/var/nix/profiles/system as root lists them; remove one only on purpose).'
           query: |-
             (
-              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 5
+              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemAlmostOutOfSpace.warning@
             and
               node_filesystem_readonly{job="node-exporter",fstype!="",mountpoint!=""} == 0
             )
@@ -154,7 +154,7 @@ groups:
           summary: Filesystem has less than 5% space left.
         expr: |-
           (
-            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 5
+            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemAlmostOutOfSpace.warning@
           and
             node_filesystem_readonly{job="node-exporter",fstype!="",mountpoint!=""} == 0
           )
@@ -166,7 +166,7 @@ groups:
           description: 'Filesystem on {{ $labels.device }}, mounted on {{ $labels.mountpoint }}, at {{ $labels.instance }} has only {{ printf "%.2f" $value }}% available space left. Run df -h {{ $labels.mountpoint }} and du -xsh {{ $labels.mountpoint }}/* 2>/dev/null | sort -h | tail on {{ $labels.node }}; for /boot (or /boot-nix on the dual-boot hosts), du -sh /boot/*/nixos/* /boot-nix/* 2>/dev/null shows the kernels old generations keep (nix-env --list-generations -p /nix/var/nix/profiles/system as root lists them; remove one only on purpose).'
           query: |-
             (
-              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 3
+              node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemAlmostOutOfSpace.critical@
             and
               node_filesystem_readonly{job="node-exporter",fstype!="",mountpoint!=""} == 0
             )
@@ -174,7 +174,7 @@ groups:
           summary: Filesystem has less than 3% space left.
         expr: |-
           (
-            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < 3
+            node_filesystem_avail_bytes{job="node-exporter",fstype!="",mountpoint!=""} / node_filesystem_size_bytes{job="node-exporter",fstype!="",mountpoint!=""} * 100 < @limit.NodeFilesystemAlmostOutOfSpace.critical@
           and
             node_filesystem_readonly{job="node-exporter",fstype!="",mountpoint!=""} == 0
           )
@@ -350,10 +350,10 @@ groups:
             Run systemd-cgtop -1 -n 1 --order=memory on {{ $labels.node }} for the unit holding it, before NodeOOMKill fires.
 
 '
-          query: 100 - (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"} * 100) > 90
+          query: 100 - (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"} * 100) > @limit.NodeMemoryHighUtilization.warning@
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/node/nodememoryhighutilization
           summary: Host is running out of memory.
-        expr: 100 - (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"} * 100) > 90
+        expr: 100 - (node_memory_MemAvailable_bytes{job="node-exporter"} / node_memory_MemTotal_bytes{job="node-exporter"} * 100) > @limit.NodeMemoryHighUtilization.warning@
         for: 15m
         labels:
           severity: warning

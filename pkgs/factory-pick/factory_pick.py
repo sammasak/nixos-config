@@ -9,37 +9,43 @@ proof whose prove-pr.py argv names a PR of a --repo that is no longer among the 
 when a read of that PR at once says it is not open (an unread state interrupts nothing, #2527), and each open member
 of it whose Prove: on its head still counts gets Prove-retry:, so it is proved again; a proof
 that found another one running on its host (prove-pr.py exit 7) posts Prove-retry:, and the head is proved again next
-tick; a nixos-config head whose proof passed on an older main gets `--carry <that main> --head <head>`, before any
-other PR of its hotfix rank (needs proof on new main, #2536),
-one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2 names the
-picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR per repo a
-tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments and its
-reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed `Done: PR #<n>`,
-whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more, inside a review claim
-whose comment id, slot and PR head the picker recorded in --reviews when it posted that claim, the slot one of --slots,
-the recorded head the grade's head and the PR's head (a moved head is due a new review), with no second Grade: inside
-that claim (a claim any other writer of the account posts counts for no merge; a missing or unreadable file or a record
-with no head counts none), with no grade
+tick; a head whose proof passed is not proved again on a newer main (#1195), except a nixos-config head whose
+`Live-check:` names moved, which gets `--carry <that main> --head <head>` before any other PR of its hotfix rank
+(#2536), one with a failed proof none. With --merge (on in modules/homelab/factory-pick.nix's unit since rule 2
+names the picker; without it no merge and no carry, a head is proved once) it squash-merges (#2101, #2320), one PR
+per repo a tick, with --match-head-commit after re-reading head, labels, state, main, its newest proof, its comments
+and its reviews, a linked open PR whose linked issue holds an implement claim closed by that slot's signed
+`Done: PR #<n>`, whose last grade on its exact head by a slot that neither implemented nor fixed it is 9 or more,
+inside a review claim whose comment id, slot and PR head the picker recorded in --reviews when it posted that
+claim, the slot one of --slots, the recorded head the grade's head and the PR's head (a moved head is due a new
+review), with no second Grade: inside that claim (a claim any other writer of the account posts counts for no merge; a
+missing or unreadable file or a record with no head counts none), with no grade
 under 9 on that head in or after its comment or in any of its PR reviews or review comments, with no review claim
 without a later Done: (any slot's, as closing reads it) or Timeout: of its slot (read again before the merge, #2397),
 with an Evidence: line naming a command and its result (`<command> -> <result>` or `<command>: <result>`) and ends in
 exec-pool-push-filter's `-- <slot>` signature of its review claim's own slot, whose newest prove/pr-plus-main status
-on that head is success on the current main (a carry included) and names `hosts=n/m` with every host's toplevel
+on that head is success on whatever main it names (a carry included) and names `hosts=n/m` with every host's toplevel
 drvPath evaluated (#2352) and,
 unless every file is PROSE, ends `live=ok:<digest>` with the digest of the body's `Live-check:` names, read again
 before the merge (prove-pr found a check liveChecks declares on the tree for each host whose toplevel the PR changes,
-else `no live check`, #2427; a body whose names moved since a passing proof on the current main is proved once
-more on it), that
+else `no live check`, #2427; a body whose names moved since a passing proof is proved once
+more on the current main), that
 GitHub calls mergeable (behind main is no refusal; a conflict is handed to a fix, an uncomputed one waits), that
 changes no PROTECTED file, that carries agent:no-auto-merge on neither it nor its issue, in a repo with no open issue
-labelled agent:pool-pause, and, under the WIP limit or
-while factory.prom's last run is not newer than main's head commit (so the picker's own last merge is not yet
-counted), only when every file is PROSE; then posts the merge comment, the grade's Evidence: line quoted. An item
-labelled hotfix, or linked to one, goes first in every queue: triage, implement, review, fix, prove and merge. The WIP
-count is factory.prom's factory_wip_batches_total when the file has it (a value that is no count is unknown), else the
-distinct awaiting PRs with a host. A head with no grade of its own whose parents, read by API, are a head graded 9 or
-more and a commit on main is proved first and then credited with that grade when its newest `Grade survives: <graded>
--> <head>` comment (prove-pr.py's, after a clean merge of main) names both (rule 2, #2396). A slot whose guest has the
+labelled agent:pool-pause, and, while delivery is unhealthy, at
+night while a batch awaits live on a host that is up, or while factory.prom's last run is not newer than main's head
+commit (so the picker's own last merge is not yet counted), only when every file is PROSE; then posts the merge
+comment, the grade's Evidence: line quoted. An item labelled hotfix, or linked to one, goes first in every queue:
+triage, implement, review, fix, prove and merge. Delivery is unhealthy, and no implement or fix job starts, while
+factory.prom is unreadable, stale or has a failed source, while Prometheus' up is unread, or while a PR has awaited
+live longer than --live-bound on a host whose --deploy-nodes are all up, counted from the latest of its merge and the
+opening of each --deploy-window it is now inside (a live fail keeps it awaiting); a host that is off, outside a
+--deploy-window (its deploy timer's hours, black-pi's builder window) or waits on a node that is off holds nothing.
+A host whose MemAvailable is under --memory-floor, whose memory pressure rate is 0.2 or more, or whose either reading
+is missing gets no new implement or fix job. A head
+with no grade of its own whose parents, read by API, are a head graded 9 or more and a commit on main is proved first
+and then credited with that grade when its newest `Grade survives: <graded> -> <head>` comment (prove-pr.py's, after a
+clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
 so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
 (asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
@@ -93,6 +99,7 @@ BACKGROUND = "Background work is running"
 SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic"
 STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 RECORDS_MAX, RECORDS_PER_PR = 1 << 20, 20
+COMMENTS_MAX = 16 << 20
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
@@ -139,10 +146,11 @@ PANE = re.compile(r"Unmatched: (\S+)\nPane: [A-Za-z0-9][A-Za-z0-9._-]*/([A-Za-z0
                   r"#([1-9][0-9]{0,9})\s*")
 DONE_PR = re.compile(r"Done: PR #([1-9][0-9]{0,9}) \(head ([0-9a-f]{40})\)")
 LINK = re.compile(r"\b(?:closes|fixes|resolves|refs) #([0-9]+)\b", re.IGNORECASE)
-AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\}',
+AWAITING = re.compile(r'^factory_pr_awaiting_live_timestamp_seconds\{((?:[A-Za-z_]\w*="(?:[^"\\]|\\.)*",?)*)\} (\S+)$',
                       re.MULTILINE)
 LAST_RUN = re.compile(r"^factory_outcomes_last_run_timestamp_seconds (\S+)$", re.MULTILINE)
-BATCHES = re.compile(r"^factory_wip_batches_total (\S+)$", re.MULTILINE)
+CALENDAR = r"(\*-\*-\*|[A-Z][a-z]{2}(?:[-,][A-Z][a-z]{2})*) (\d\d|\*)(?:\.\.(\d\d))?:(\d\d)(?:/\d+)?(?::\d\d)?"
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SOURCE_FAILED = re.compile(r"^factory_outcomes_source_failed(?:\{.*\})? (\S+)$", re.MULTILINE)
 SHELL = ("bash -c 'HERDR_AGENT={agent} exec -a {agent} machinectl shell {user}@{slot} "
          "/run/current-system/sw/bin/fish -l -c ")
@@ -224,7 +232,11 @@ def log(msg: str) -> None:
     print(f"factory-pick: {msg}", file=sys.stderr)
 
 
+GH_CALLS = [0]
+
+
 def run(argv: list[str], timeout: int = 20) -> str:
+    GH_CALLS[0] += argv[0] == "gh"
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -250,6 +262,35 @@ def gh_list(path: str) -> list[dict[str, Any]]:
     if not isinstance(got, list) or not all(isinstance(i, dict) for i in got):
         raise Failed(f"gh api {path}: not a list of objects")
     return got
+
+
+@dataclass
+class Comments:
+    old: dict[str, list[Any]] = field(default_factory=dict)
+    new: dict[str, list[Any]] = field(default_factory=dict)
+    reads: int = 0
+
+    def of(self, repo: str, number: int, key: list[Any] | None) -> list[list[Any]]:
+        k = f"{repo}#{number}"
+        if key is not None and (hit := self.old.get(k)) is not None and hit[0] == key:
+            self.new[k] = hit
+            return list(hit[1])
+        self.reads += 1
+        rows = [[int(c["id"]), str(c.get("body") or ""), str(c["created_at"])]
+                for c in gh_list(f"repos/{repo}/issues/{number}/comments?per_page=100") if author(c) == AUTHOR]
+        if key is not None:
+            self.new[k] = [key, rows]
+        return rows
+
+
+def key_of(r: dict[str, Any]) -> list[Any] | None:
+    u, n = r.get("updated_at"), r.get("comments")
+    return [u, n] if isinstance(u, str) and type(n) is int else None
+
+
+def fill(it: Item, rows: list[list[Any]]) -> None:
+    it.comments = [(int(i), str(b)) for i, b, _ in rows]
+    it.times = {int(i): datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp() for i, _, t in rows}
 
 
 def author(raw: Any) -> Any:
@@ -313,8 +354,11 @@ def main_sha(repo: str) -> tuple[str, float]:
                                                    ).timestamp()
 
 
-def read(repo: str, light: bool = False) -> list[Item]:
-    raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
+def read(repo: str, light: bool = False, cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
+    listed = gh_list(f"repos/{repo}/issues?state=open&per_page=100")
+    keys = {r.get("number"): key_of(r) for r in listed}
+    raw = [r for r in listed if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
     main: tuple[str, float] | None = None
@@ -326,10 +370,7 @@ def read(repo: str, light: bool = False) -> list[Item]:
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
                                   str(r.get("body") or "")))
         for it in items:
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100") if author(c) == AUTHOR]
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, cache.of(repo, it.number, keys.get(it.number)))
             good = [h for _, b in it.comments for g, h in GRADE.findall(b) if int(g) >= 9]
             if it.pr and repo in PROVEN and re.fullmatch("[0-9a-f]{40}", it.sha) and good:
                 try:
@@ -371,24 +412,22 @@ def read(repo: str, light: bool = False) -> list[Item]:
     return items
 
 
-def read_ended(repo: str, sids: set[str]) -> list[Item]:
+def read_ended(repo: str, sids: set[str], cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
     raw = parse(["gh", "api", f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page=30"])
     out: list[Item] = []
     if not isinstance(raw, list):
         raise Failed(f"gh api repos/{repo}/issues?state=closed: not a list")
     try:
         for r in (r for r in raw if isinstance(r, dict) and author(r) == AUTHOR):
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{r['number']}/comments?per_page=100")
-                    if author(c) == AUTHOR]
-            if not {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & sids:
+            mine = cache.of(repo, int(r["number"]), key_of(r))
+            if not {m.group(1) for _, b, _ in mine if (m := CLAIM.fullmatch(str(b)))} & sids:
                 continue
             pr = "pull_request" in r
             ref = str(parse(["gh", "api", f"repos/{repo}/pulls/{r['number']}"])["head"]["ref"]) if pr else ""
             it = Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]}, pr, ref,
                       "", str(r.get("body") or ""))
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, mine)
             out.append(it)
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: a closed item or comment without its fields ({e})") from e
@@ -460,7 +499,7 @@ def work_entries(url: str, name: str = "worker_work_entries") -> dict[tuple[str,
     return out
 
 
-def wip(path: str, now: datetime) -> tuple[int, float] | None:
+def wip(path: str, now: datetime) -> tuple[list[tuple[str, str, float]], float] | None:
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -476,20 +515,63 @@ def wip(path: str, now: datetime) -> tuple[int, float] | None:
         log(f"WIP file {path}: last run {last and last.group(1)} is not within {FRESH} s of now")
         return None
     if any(v != "0" for v in SOURCE_FAILED.findall(text)):
-        log(f"WIP file {path}: a source failed its read, the count is unknown")
+        log(f"WIP file {path}: a source failed its read, delivery is unknown")
         return None
-    batches = BATCHES.search(text)
+    out: list[tuple[str, str, float]] = []
+    for labels, value in AWAITING.findall(text):
+        s = dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', labels))
+        try:
+            at = float(value)
+        except ValueError:
+            at = math.nan
+        if s.get("host") and not math.isfinite(at):
+            log(f"WIP file {path}: awaiting live since {value} on {s['host']} is no time, delivery is unknown")
+            return None
+        if s.get("host"):
+            out.append((s["host"], f"{s.get('repo')}#{s.get('pr')}", at))
+    return out, ts
+
+
+def by_node(url: str, query: str) -> dict[str, float]:
+    q = urllib.parse.urlencode({"query": query})
     try:
-        n = float(batches.group(1)) if batches else math.nan
-    except ValueError:
-        n = math.nan
-    if batches and not (math.isfinite(n) and n >= 0 and n == int(n)):
-        log(f"WIP file {path}: factory_wip_batches_total {batches.group(1)} is no count, the count is unknown")
-        return None
-    if batches:
-        return int(n), ts
-    return len({(s.get("repo"), s.get("pr")) for s in (dict(re.findall(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"', m))
-                                                     for m in AWAITING.findall(text)) if s.get("host")}), ts
+        with urllib.request.urlopen(f"{url}/api/v1/query?{q}", timeout=20) as r:
+            return {str(m["metric"]["node"]): float(m["value"][1]) for m in json.loads(r.read())["data"]["result"]}
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        raise Failed(f"prometheus {url}: {query} ({e!r})") from e
+
+
+def opened(windows: list[str], now: datetime) -> float | None:
+    local, starts = now.astimezone(), [-math.inf]
+    for window in windows:
+        alts = []
+        for alt in window.split("|"):
+            if not (m := re.fullmatch(CALENDAR, alt)):
+                continue
+            days, first, last, minute = m.groups()
+            hi = 23 if first == "*" else int(last or first)
+            start = local.replace(hour=0 if first == "*" else int(first), minute=int(minute), second=0, microsecond=0)
+            if (days == "*-*-*" or any(DAYS.index(d[:3]) <= local.weekday() <= DAYS.index(d[-3:])
+                                       for d in days.split(","))) and start <= local and local.hour <= hi:
+                alts.append(start.timestamp())
+        if not alts:
+            return None
+        starts.append(min(alts))
+    return max(starts)
+
+
+def delivery(counted: tuple[list[tuple[str, str, float]], float] | None, up: dict[str, float] | None,
+             nodes: dict[str, list[str]], windows: dict[str, list[str]], now: datetime,
+             bound: float) -> tuple[str | None, list[tuple[str, str, float]]]:
+    if counted is None or up is None:
+        return f"{'factory.prom' if counted is None else 'up'} unknown", []
+    live = sorted((at, h, pr) for h, pr, at in counted[0] if all(up.get(n, 0) > 0 for n in nodes.get(h, [h])))
+    due = sorted((max(at, start), h, pr) for at, h, pr in live
+                 if (start := opened(windows.get(h, []), now)) is not None)
+    if due and now.timestamp() - due[0][0] > bound:
+        return f"{due[0][2]} awaits live on {due[0][1]} for {(now.timestamp() - due[0][0]) / 60:.0f} min of its " \
+               f"deploy hours, over {bound / 60:.0f}", [(h, pr, at) for at, h, pr in live]
+    return None, [(h, pr, at) for at, h, pr in live]
 
 
 def is_night(now: datetime, night: str) -> bool:
@@ -526,6 +608,33 @@ def load_records(path: pathlib.Path | None) -> dict[str, list[list[Any]]] | None
 def save_records(path: pathlib.Path, records: dict[str, list[list[Any]]]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps({k: v[-RECORDS_PER_PR:] for k, v in sorted(records.items())}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_comments(path: pathlib.Path | None) -> dict[str, list[Any]]:
+    if path is None:
+        return {}
+    try:
+        if path.stat().st_size > COMMENTS_MAX:
+            raise ValueError(f"over {COMMENTS_MAX} bytes")
+        got = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(got, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) and len(v) == 2 and isinstance(v[0], list)
+                and len(v[0]) == 2 and isinstance(v[0][0], str) and type(v[0][1]) is int and isinstance(v[1], list)
+                and all(isinstance(c, list) and len(c) == 3 and type(c[0]) is int and isinstance(c[1], str)
+                        and isinstance(c[2], str) and datetime.fromisoformat(c[2].replace("Z", "+00:00"))
+                        for c in v[1]) for k, v in got.items()):
+            raise ValueError("not the expected shape")
+    except (OSError, ValueError, RecursionError) as e:
+        log(f"{path}: {e!r}; every comment is read this pass")
+        return {}
+    out: dict[str, list[Any]] = got
+    return out
+
+
+def save_comments(path: pathlib.Path, entries: dict[str, list[Any]]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(dict(sorted(entries.items()))), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -603,7 +712,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]]) -> list[list[Step]]:
+         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]],
+         merge_hold: str = "") -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -737,7 +847,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
         if not on_head:
             base = [g for g in graded if it.base and it.base.startswith(g[1])]
             if base and base[-1][0] >= 9 and it.repo in PROVEN:
-                if it.main not in proved_on(it):
+                if it.main not in proved_on(it) and not (it.proof and it.proof[0] == "success" and PROOF.fullmatch(
+                        it.proof[1]) and not it.proof[1].startswith("UNKNOWN")):
                     return "prove"
                 if it.proof is None:
                     log(f"{it.key}: an ungraded merge of main into a graded head, its proof on main {it.main[:12]} "
@@ -779,7 +890,6 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                          by.id < c.id < g[5] for c in claims if c.item is it) for g in graded) > 1),
                                     ("graded by a slot that implemented or fixed it",
                                      on_head[-1][4] in own(it) | ({made.slot} if made else set())),
-                                    ("needs proof on new main", passed and not fresh),
                                     ("no success proof", not passed), ("not mergeable", not it.current),
                                     ("its proof evaluated not every host's toplevel drvPath",
                                      passed and not (m and m.group(3) is not None and m.group(3) == m.group(4))),
@@ -790,8 +900,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                      any(MANUAL in x.labels for x in group(it))),
                                     (f"its repo paused by {PAUSE}, left to the coordinator", it.repo in paused),
                                     ("a protected file", any(PROTECTED.fullmatch(f) for f in files)),
-                                    ("WIP-limited, not prose-only",
-                                     limited and not all(PROSE.fullmatch(f) for f in files)),
+                                    (f"{merge_hold}, not prose-only",
+                                     bool(merge_hold) and not all(PROSE.fullmatch(f) for f in files)),
                                     ("the WIP count is not newer than main's head commit, not prose-only",
                                      counted <= it.main_at and not all(PROSE.fullmatch(f) for f in files))] if bad]
             if not why:
@@ -800,9 +910,9 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                 + ", ".join(why))
             if moved:
                 return "review"
-            relive = bool(m and passed and fresh and it.repo == DEPLOY and m.group(6)
+            relive = bool(m and passed and it.repo == DEPLOY and m.group(6)
                           and m.group(6) != live_digest(it.body) and tries(it, "Prove")[it.main] < 2)
-            proved = (bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
+            proved = (passed or bool(m) and not passed and not ((desc.startswith("UNKNOWN") or state == "failure"
                                                          and " failed=" in desc) and tries(it, "Prove")[it.main] < 2)
                       or fresh or it.main in proved_on(it))
             return "prove" if relive else None if proved else "prove"
@@ -1299,7 +1409,7 @@ def stamp(path: str, rc: int, seconds: float) -> None:
 
 
 def main() -> int:
-    started = time.monotonic()
+    started, GH_CALLS[0] = time.monotonic(), 0
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the planned steps and change nothing (the default)")
@@ -1310,7 +1420,17 @@ def main() -> int:
                         "from 15 min after wake to 30 min before off, and gets no new job in the 90 min before off")
     p.add_argument("--wip-file", required=True, help="factory-outcomes' factory.prom")
     p.add_argument("--night", required=True, type=pattern(r"(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d"),
-                   help="HH:MM-HH:MM, the fleet's night, when the WIP limit is 1")
+                   help="HH:MM-HH:MM, the fleet's night, when no host-changing PR merges while a batch awaits live "
+                        "on a host that is up")
+    p.add_argument("--live-bound", type=float, default=90, help="minutes a PR may await live on an up host")
+    p.add_argument("--memory-floor", type=float, default=3, help="GiB of MemAvailable a host needs for a new job")
+    p.add_argument("--deploy-nodes", action="append", default=[], type=pattern(r"[\w.-]+=[\w.-]+(?:,[\w.-]+)*"),
+                   help="HOST=NODE[,NODE...]: the Prometheus nodes HOST's deploy needs up; a host not named needs "
+                        "itself")
+    p.add_argument("--deploy-window", action="append", default=[],
+                   type=pattern(rf"[\w.-]+={CALENDAR}(?:\|{CALENDAR})*"),
+                   help="HOST=CALENDAR[|CALENDAR...]: an OnCalendar HOST deploys in, such as its deploy timer's or its "
+                        "builder's window; each one named must hold, and a PR awaits live only from its opening")
     p.add_argument("--prometheus", required=True, help="Prometheus URL, for worker_work_entries")
     p.add_argument("--prove", action="append", default=[], type=pattern(NAME.pattern),
                    help="a host whose Herdr workspace prove runs scripts/prove-pr.py on a head graded 9 or more")
@@ -1331,6 +1451,8 @@ def main() -> int:
     import factory_machine
     now = a.now or datetime.now().astimezone()
     rc = 0
+    cached = a.reviews.with_name("comments.json") if a.reviews else None
+    cache = Comments(load_comments(cached))
     hooks: list[dict[str, str]] = []
     try:
         loaded = json.loads(a.hooks.read_text()) if a.hooks else []
@@ -1352,7 +1474,7 @@ def main() -> int:
         read_ok: set[str] = set()
         for repo in a.repo:
             try:
-                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed)))
+                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed), cache))
                 read_ok.add(repo)
             except Failed as e:
                 log(f"{e}; {repo} skipped this tick")
@@ -1360,7 +1482,7 @@ def main() -> int:
             raise Failed("no --repo could be read")
         items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        log(f"{e}; pass stopped")
+        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls, {cache.reads} comment reads")
         return 1
     hosts: dict[str, Host] = {}
     for name in names:
@@ -1369,11 +1491,39 @@ def main() -> int:
         except Failed as e:
             log(f"{e}; {name}'s slots skipped")
             rc = 1
-    counted, limit = wip(a.wip_file, now), 1 if is_night(now, a.night) else 2
-    count = counted[0] if counted else None
-    limited = count is None or count >= limit
+    counted = wip(a.wip_file, now)
+    try:
+        up: dict[str, float] | None = by_node(a.prometheus, 'up{job="node-exporter"}')
+    except Failed as e:
+        log(str(e))
+        up = None
+    nodes = {h: n.split(",") for h, n in (d.split("=", 1) for d in a.deploy_nodes)}
+    windows: dict[str, list[str]] = {}
+    for d in a.deploy_window:
+        windows.setdefault(d.split("=", 1)[0], []).append(d.split("=", 1)[1])
+    why, live = delivery(counted, up, nodes, windows, now, a.live_bound * 60)
+    limited = why is not None
     if limited:
-        log(f"WIP {'unknown' if count is None else count} of {limit}: implement and fix skipped this tick")
+        log(f"delivery unhealthy, {why}: implement and fix skipped this tick")
+    else:
+        log(f"delivery healthy: {len(live)} awaiting live, oldest "
+            f"{(now.timestamp() - live[0][2]) / 60 if live else 0:.0f} min")
+    merge_hold = f"delivery unhealthy, {why}" if limited else (
+        f"night, {live[0][1]} awaits live on {live[0][0]}" if live and is_night(now, a.night) else "")
+    try:
+        free_mem = by_node(a.prometheus, "node_memory_MemAvailable_bytes")
+        pressure = by_node(a.prometheus, "rate(node_pressure_memory_waiting_seconds_total[5m])")
+    except Failed as e:
+        log(str(e))
+        free_mem, pressure = {}, {}
+    short: set[str] = set()
+    for h in sorted({s["host"] for s in slots if LIMITED & set(s["kinds"])}):
+        mem, psi = free_mem.get(h), pressure.get(h)
+        if mem is None or psi is None or mem < a.memory_floor * 2**30 or psi >= 0.2:
+            log(f"{h}: MemAvailable {'unknown' if mem is None else f'{mem / 2**30:.1f} GiB'}, memory pressure "
+                f"{'unknown' if psi is None else f'{psi:.2f}'}: no new implement or fix job this tick")
+            short.add(h)
+    slots = [{**s, "kinds": [k for k in s["kinds"] if k not in LIMITED]} if s["host"] in short else s for s in slots]
     try:
         work: dict[tuple[str, str], float] | None = work_entries(a.prometheus)
         locked: dict[tuple[str, str], float] | None = work_entries(a.prometheus, "worker_heavy_lock_open")
@@ -1400,11 +1550,17 @@ def main() -> int:
     ended: list[Item] = []
     for repo in a.repo if left else []:
         try:
-            ended += read_ended(repo, left)
+            ended += read_ended(repo, left, cache)
         except Failed as e:
             log(f"{e}; no leftover work dir is freed this tick")
             ended = []
             break
+    if a.apply and cached:
+        try:
+            save_comments(cached, {**{k: v for k, v in cache.old.items() if k.rpartition("#")[0] not in read_ok},
+                                   **cache.new})
+        except OSError as e:
+            log(f"{cached}: comments not saved ({e!r})")
     dispatched = load_records(a.reviews)
     if dispatched is None:
         log(f"{a.reviews} is unreadable or over {RECORDS_MAX} bytes: no review counts for a merge this tick, "
@@ -1421,7 +1577,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops=drops), time.monotonic()
+                            configured, drops=drops, merge_hold=merge_hold), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
@@ -1448,6 +1604,7 @@ def main() -> int:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions, hooks=hooks)
+    log(f"{GH_CALLS[0]} gh calls this pass, {cache.reads} comment reads")
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc

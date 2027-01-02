@@ -7,11 +7,14 @@ groups:
         labels:
           severity: warning
           team: homelab
+          notify: coordinator
         annotations:
           summary: "The scheduled full gate on main is red on {{ $labels.node }}"
-          description: 'The last scheduled gate record from {{ $labels.node }} in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Checks failed in the gate in 24 h:{{ with query "shipping_gate_step_last_failure_timestamp_seconds{step=\"nixos-flake-check\"} > time() - 86400" }}{{ range sortByLabel "check" . }} {{ .Labels.check }}{{ end }}{{ else }} none recorded{{ end }}. Run journalctl -u ''check-*'' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step.'
+          description: 'The last scheduled gate record from {{ $labels.node }} in 7 days says result=fail, for 5 minutes: main does not pass its flake checks. Heads red there in 7 days:{{ with query (printf "node_sha:flake_check_gate_failed:count7d{node=%q}" $labels.node) }}{{ range sortByLabel "sha" . }} {{ .Labels.sha }}{{ end }}{{ else }} none recorded{{ end }}. Checks failed in the gate in 24 h:{{ with query "shipping_gate_step_last_failure_timestamp_seconds{step=\"nixos-flake-check\"} > time() - 86400" }}{{ range sortByLabel "check" . }} {{ .Labels.check }}{{ end }}{{ else }} none recorded{{ end }}. Run journalctl -u ''check-*'' -o short-iso --since -12h there for the failed check, and jq . /var/lib/scheduled-gate/state.json for its head and step.'
           query: 'node:flake_check_gate_red:last7d{node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#flakecheckred"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the red head and its failed check in /var/lib/scheduled-gate/state.json on that host, rerun the check alone on that head, and fix it on main."
 
       - alert: FlakeCheckHostDeferred
         expr: node_gated:flake_check_host_deferred:last7d == 1

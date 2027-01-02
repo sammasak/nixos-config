@@ -55,8 +55,8 @@ file whose own selection (the same rules) meets the PR's, or a .py file under sc
 the directory of a PR file or whose name a tracked .py file imports (`import name`, `from name`); push-eval (on the
 same rule) and the glue ratchet still run on the new tree. Otherwise it prints `needs proof on new main: <why>` and runs the full proof.
 
-With --batch (#2470) the PRs are taken in parts of at most 4, each with its own --total deadline capped at 1800 s
-(#2532); a PR that conflicts with the part's stack before it is set aside and proved alone after the parts, the
+With --batch (#2470) the PRs are taken in parts of at most 4, each with its own --total deadline capped at 900 s plus
+450 s per PR (#2532, #2689); a PR that conflicts with the part's stack before it is set aside and proved alone after the parts, the
 rest of a part are proved as one stack, and a pass posts each member's status as for one PR, its tree the stack's, its live=
 read from that member's body against every host the stack changes, and its description ending ` batch=<members>`; a stack whose check fails is split in two halves (an UNKNOWN or TIMEOUT part is posted, never split), each proved alone on
 origin/main, until a part passes or one PR's own verdict is posted; a PR that conflicts with main alone is dropped and
@@ -89,7 +89,16 @@ not. After a success posted for one PR, not a --batch member, it prints `merge c
 prose-only), the status and the proven tree, then the line `merge: git fetch -q origin main refs/pull/N/head && [ "$(git
 merge-tree --write-tree origin/main <head>)" = <tree> ] && gh pr merge N -R sammasak/REPO --squash --match-head-commit
 <head>`; it never merges. Its last line is `prove-pr: rc=N main=<sha12> seconds=S prs=N batch=0|1 hosts_evaluated=E
-hosts_reused=R built=B` (#2681).
+hosts_reused=R built=B tree_reused=T` (#2681).
+A proof past --total posts no TIMEOUT on a head whose newest prove/pr-plus-main status is a success naming the same
+main=, printed `status prove/pr-plus-main kept green on <head12>` (#2689); an unread status posts it.
+
+For nixos-config a passing proof (no UNKNOWN, no timeout, not prose-only, not carried, no push-eval lost in its part)
+records its tree sha, main, hosts and counts in ~/.cache/prove-pr/green-trees.json (the newest 64). A later proof
+without --check, --pin or push-eval whose stack has a recorded tree, whose recorded main is an ancestor of origin/main,
+whose changed paths against origin/main are among those against the recorded main, and whose glue ratchet and push
+lints pass, runs no check and no eval, prints `tree <sha12> already proved green on main <old12>: no check run` and
+posts as a carry from that main; anything else, an unreadable or malformed record included, proves in full.
 
 Before any check, push-eval or lint, and without --pin, it reads each PR's sammasak comments with gh and refuses a
 PR, printed `REFUSED: #N <reason>: no check run` with a failure status described `REFUSED <reason>` on its head
@@ -132,6 +141,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 HERMAN = ["devenv shell -- cargo test -p herman-app -p herman-ui --lib", "devenv tasks run herman:web-dist",
           "devenv tasks run herman:bundle-freshness"]
@@ -151,7 +161,8 @@ DRVS = "nix eval --json {ref}#{attr} --apply 'builtins.mapAttrs (_: c: c.drvPath
 LIVE_ATTRS = ("nix eval --raw .#liveChecks --apply 'l: toString (builtins.concatLists (builtins.attrValues "
               "(builtins.mapAttrs (h: v: map (n: \".#liveChecks.${h}.${n}\") (builtins.attrNames v)) l)))'")
 RULES = re.compile(r"modules/homelab/monitoring/(?:rules|dashboards)/.+")
-MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]
+MONITORING = ["monitoring-rules-tests", "grafana-dashboards", "grafana-workers", "grafana-dashboard-removal",
+              "grafana-alert-limits"]
 SCANNED = re.compile(r"(?:flake-modules|lib)/.+\.nix")
 PKG_FILE = re.compile(r"flake-modules/pkgs-dir\.nix|pkgs/[^/]+/.+")
 PKGS = "legacyPackages.x86_64-linux.pkgsDir"
@@ -182,7 +193,8 @@ GRADED = re.compile(r"^Grade: (10|[0-9])/10 \(head ([0-9a-f]{7,40})\)", re.M)
 GH_SEC = 120
 GRADES: dict[int, str] = {}
 MAIN_TOPS = Path.home() / ".cache" / "prove-pr" / "main-toplevels.json"
-TOPS = {"evaluated": 0, "reused": 0, "built": 0}
+GREEN = MAIN_TOPS.parent / "green-trees.json"
+TOPS = {"evaluated": 0, "reused": 0, "built": 0, "tree_reused": 0}
 PROSE = re.compile(r"(?!(?:.*/)?(?:\.claude|skills|agents)/|(?:.*/)?(?:CLAUDE|AGENTS)\.md$|docs/factory-states\.md$)"
                    r"(?:README\.md|CHANGELOG\.md|docs/.*\.md|dashboards/.*\.json)")
 _spec = importlib.util.spec_from_file_location(
@@ -387,6 +399,65 @@ def record(tree: str, was: dict[str, str | None]) -> None:
         os.replace(tmp, MAIN_TOPS)
     except OSError as e:
         print(f"main toplevels not recorded: {e}")
+
+
+def sound(e: object) -> bool:
+    h, c = (e.get("hosts"), e.get("counts")) if isinstance(e, dict) else (None, None)
+    return isinstance(e, dict) and isinstance(e.get("main"), str) \
+        and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", e["main"]) is not None \
+        and isinstance(h, list) and len(h) == 3 and all(type(x) is int and x >= 0 for x in h[:2]) \
+        and isinstance(h[2], list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in h[2]) \
+        and isinstance(c, list) and len(c) == 2 and all(type(x) is int and x >= 0 for x in c)
+
+
+def greens() -> dict[str, dict[str, Any]]:
+    try:
+        r = json.loads(GREEN.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {t: e for t, e in r.items() if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", t) and sound(e)} \
+        if isinstance(r, dict) else {}
+
+
+def remember(clone: Path, hosts: tuple[int, int, list[str]], counts: tuple[int, int, tuple[str, ...]]) -> None:
+    got = git(clone, "rev-parse", "HEAD^{tree}", "origin/main").stdout.split()
+    if len(got) != 2 or not all(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", g) for g in got):
+        return
+    tree, main = got
+    kept = {t: e for t, e in greens().items() if t != tree}
+    kept[tree] = {"main": main, "hosts": [hosts[0], hosts[1], list(hosts[2])], "counts": [counts[0], counts[1]]}
+    tmp = GREEN.with_suffix(".tmp")
+    try:
+        GREEN.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(dict(list(kept.items())[-64:])))
+        os.replace(tmp, GREEN)
+    except OSError as e:
+        print(f"green tree not recorded: {e}")
+
+
+def reproved(clone: Path) -> tuple[str, tuple[int, int, list[str]] | None, tuple[int, int, tuple[str, ...]]] | None:
+    tree = git(clone, "rev-parse", "HEAD^{tree}").stdout.strip()
+    e = greens().get(tree)
+    if e is None:
+        return None
+    old = e["main"]
+    now, was = (git(clone, "diff", "--no-renames", "--name-only", b, "HEAD") for b in ("origin/main", old))
+    why = ("its main is no ancestor of origin/main" if git(clone, "merge-base", "--is-ancestor", old, "origin/main").returncode
+           else "a diff failed" if now.returncode or was.returncode
+           else "origin/main's diff names a path the recorded diff does not"
+           if not set(now.stdout.split()) <= set(was.stdout.split())
+           else "a push lint failed" if ratchet(clone) or push_lints(clone) else "")
+    if why:
+        print(f"tree {tree[:12]} proved green on main {old[:12]}, proved again: {why}")
+        return None
+    print(f"stage-floor: {stage_floor(clone)}\ntree {tree[:12]} already proved green on main {old[:12]}: no check run")
+    TOPS["tree_reused"] += 1
+    return old[:12], (e["hosts"][0], e["hosts"][1], e["hosts"][2]), (e["counts"][0], e["counts"][1], ())
+
+
+def prose(clone: Path) -> bool:
+    changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
+    return bool(changed) and all(PROSE.fullmatch(f) for f in changed)
 
 
 def invalid(paths: list[str]) -> set[str] | None:
@@ -613,7 +684,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
     changed = git(clone, "diff", "--no-renames", "--name-only", "origin/main", "HEAD").stdout.split()
     if repo == "nixos-config":
         print(f"stage-floor: {stage_floor(clone)}")
-    if repo == "nixos-config" and changed and all(PROSE.fullmatch(f) for f in changed):
+    if repo == "nixos-config" and prose(clone):
         print(f"prose-only: {len(changed)} changed file(s), each matching PROSE: no check run\nverdict: PASS")
         return 0, [], "", (0, 0, []), (0, 0, ())
     carried, built, reused, bad = "", 0, 0, list[str]()
@@ -659,10 +730,7 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         failed |= ok + len(more) < total
         unknown, hosts = [*unknown, *more], (ok, total, changed)
     if repo == "nixos-config":
-        p = subprocess.run(["python3", "scripts/lint_ratchet.py", "glue"], cwd=clone, capture_output=True, text=True)
-        print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
-        print(f"ratchet rc={p.returncode}")
-        failed |= p.returncode != 0
+        failed |= ratchet(clone) != 0
         red = push_lints(clone)
         failed |= bool(red)
         bad = [*bad, *red]
@@ -670,6 +738,13 @@ def checks(clone: Path, repo: str, cmds: list[str], lock: str, timeout: int, kee
         print("verdict: " + (f"FAIL{named}" if failed else f"UNKNOWN, not run: {', '.join(unknown)}; --check ran: "
                              f"{' '.join(given) or 'none'}" if unknown else "PASS"))
     return failed, unknown, carried, hosts, (built, reused, tuple(bad))
+
+
+def ratchet(clone: Path) -> int:
+    p = subprocess.run(["python3", "scripts/lint_ratchet.py", "glue"], cwd=clone, capture_output=True, text=True)
+    print(((p.stdout + p.stderr).strip().splitlines() or [""])[-1])
+    print(f"ratchet rc={p.returncode}")
+    return p.returncode
 
 
 def push_lints(clone: Path) -> list[str]:
@@ -1028,6 +1103,19 @@ def failed_term(bad: tuple[str, ...], room: int) -> str:
     return f" failed=+{len(bad)}"
 
 
+def kept_green(repo: str, head: str, main: str) -> bool:
+    try:
+        p = subprocess.run(["gh", "api", f"repos/sammasak/{repo}/commits/{head}/statuses"], capture_output=True,
+                           text=True, timeout=GH_SEC)
+        got = json.loads(p.stdout) if not p.returncode else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    s = next((s for s in got if isinstance(s, dict) and s.get("context") == "prove/pr-plus-main"), None) \
+        if isinstance(got, list) else None
+    return isinstance(s, dict) and s.get("state") == "success" \
+        and re.search(rf"(?:^| )main={main}(?: |$)", str(s.get("description"))) is not None
+
+
 def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknown: list[str], seconds: int,
              carried: str = "", hosts: tuple[int, int, list[str]] | None = None, members: int = 0,
              counts: tuple[int, int, tuple[str, ...]] = (0, 0, ()), reason: str = "") -> None:
@@ -1040,6 +1128,9 @@ def statuses(clone: Path, a: argparse.Namespace, prs: list[int], rc: int, unknow
     tree = git(clone, "rev-parse", f"{top}^{{tree}}").stdout.strip()[:12]
     for n in prs:
         head = git(clone, "rev-parse", f"refs/prove/{n}").stdout.strip()
+        if expired() and kept_green(a.repo, head, main):
+            print(f"status prove/pr-plus-main kept green on {head[:12]}: a timeout does not replace a success on main {main}")
+            continue
         seen = f" live={live(clone, a.repo, n, a.timeout, hosts[2])}" if hosts and not expired() \
             else ""
         desc = (f"{f'TIMEOUT total={a.total}s ' if expired() else ''}{'UNKNOWN ' if unknown else ''}main={main} "
@@ -1104,7 +1195,7 @@ def push_eval(clone: Path, a: argparse.Namespace) -> tuple[set[int], str]:
 
 def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
     global DEADLINE
-    a.total = min(a.total, PART_SEC)
+    total, a.total = a.total, min(a.total, PART_SEC)
     dropped, failed = False, False
     lost, why = push_eval(clone, a) if PUSH_EVAL in cmds else (set[int](), "")
     cmds = [c for c in cmds if c != PUSH_EVAL]
@@ -1112,6 +1203,7 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
     while parts:
         part, fresh = parts.pop(0)
         start = time.monotonic()
+        a.total = min(total, 900 + 450 * len(part))
         DEADLINE = start + a.total
         git(clone, "checkout", "-q", "-f", "--detach", "origin/main")
         git(clone, "clean", "-qfdx")
@@ -1132,7 +1224,12 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
                 parts[:0] = [(part[:len(part) // 2], False), (part[len(part) // 2:], False)]
             continue
         print(f"batch: proving {' '.join(f'#{n}' for n in part)}")
-        rc, unknown, _, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
+        if hit := None if cmds or a.repo != "nixos-config" else reproved(clone):
+            rc, unknown, (carried, hosts, counts) = 0, list[str](), hit
+        else:
+            rc, unknown, carried, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going)
+            if not lost & set(part):
+                green(clone, a, rc, unknown, carried, hosts, counts)
         if rc and len(part) > 1 and not expired():
             print(f"batch: {' '.join(f'#{n}' for n in part)} failed a check, split in two")
             parts[:0] = [(part[:len(part) // 2], False), (part[len(part) // 2:], False)]
@@ -1141,9 +1238,16 @@ def batch(clone: Path, a: argparse.Namespace, cmds: list[str]) -> int:
         for group, more in (([n for n in part if n not in lost], []),
                             ([n for n in part if n in lost], ["push-eval, which failed or timed out"])):
             if group:
-                statuses(clone, a, group, rc, unknown + more, round(time.monotonic() - start), "", hosts, len(part),
+                statuses(clone, a, group, rc, unknown + more, round(time.monotonic() - start), carried, hosts, len(part),
                          counts, why if more else "")
     return 1 if failed else 8 if dropped else 0
+
+
+def green(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], carried: str,
+          hosts: tuple[int, int, list[str]] | None, counts: tuple[int, int, tuple[str, ...]]) -> None:
+    if a.repo == "nixos-config" and not rc and not unknown and not carried and hosts is not None and not expired() \
+            and not prose(clone):
+        remember(clone, hosts, counts)
 
 
 def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seconds: int, carried: str = "",
@@ -1162,7 +1266,7 @@ def report(clone: Path, a: argparse.Namespace, rc: int, unknown: list[str], seco
 
 def metric(a: argparse.Namespace) -> str:
     return (f" prs={len(a.prs)} batch={int(a.batch)} hosts_evaluated={TOPS['evaluated']} "
-            f"hosts_reused={TOPS['reused']} built={TOPS['built']}")
+            f"hosts_reused={TOPS['reused']} built={TOPS['built']} tree_reused={TOPS['tree_reused']}")
 
 
 def main() -> int:
@@ -1265,9 +1369,12 @@ def main() -> int:
             if not rc and PUSH_EVAL in cmds and not flake_prs(clone, a.prs):
                 print("single: push-eval skipped, no PR changes flake.nix or flake.lock")
                 cmds = [c for c in cmds if c != PUSH_EVAL]
-            if not rc:
+            if hit := None if rc or cmds or a.repo != "nixos-config" else reproved(clone):
+                carried, hosts, counts = hit
+            elif not rc:
                 rc, unknown, carried, hosts, counts = checks(clone, a.repo, cmds, a.lock, a.timeout, a.keep_going,
                                                              a.carry, a.head)
+                green(clone, a, rc, unknown, carried, hosts, counts)
         return report(clone, a, rc, unknown, round(time.monotonic() - start), carried, hosts, counts)
     finally:
         shutil.rmtree(clone, ignore_errors=True)

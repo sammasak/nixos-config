@@ -579,6 +579,110 @@ let
   etcDashboards = lib.filter (lib.hasPrefix "grafana-dashboards/") (lib.attrNames pi.environment.etc);
   promConfig = pi.services.prometheus.configText;
   # the rule files reach the build through configText's context; a derivation there would be an aarch64 build
+  alertLimits = import ../modules/homelab/monitoring/rules/limits { inherit lib; };
+  captures =
+    re: text:
+    lib.concatMap (lib.filter (x: x != null)) (lib.filter builtins.isList (builtins.split re text));
+  alertNames = lib.unique (
+    lib.concatMap (
+      f:
+      captures ''"alert":"([A-Za-z0-9_]+)"|- alert: ([A-Za-z0-9_]+)'' (
+        builtins.readFile (builtins.appendContext f { ${f}.path = true; })
+      )
+    ) prom.rule_files
+  );
+  ruleSources =
+    dir:
+    lib.concatMapStrings (f: builtins.readFile (dir + "/${f}")) (
+      lib.attrNames (
+        lib.filterAttrs (f: t: t == "regular" && lib.hasSuffix ".yaml" f) (builtins.readDir dir)
+      )
+    );
+  named = captures "@limit[.]([A-Za-z0-9]+[.][A-Za-z0-9]+)@" (
+    ruleSources ../modules/homelab/monitoring/rules
+    + ruleSources ../modules/homelab/monitoring/rules/upstream
+  );
+  declared = lib.concatLists (
+    lib.mapAttrsToList (
+      n: l: map (level: "${n}.${level}") (lib.attrNames (alertLimits.levelsOf l))
+    ) alertLimits.limits
+  );
+  panelsOf = ps: lib.concatMap (p: [ p ] ++ panelsOf (p.panels or [ ])) ps;
+  graphed = lib.concatLists (
+    lib.mapAttrsToList (
+      file: d:
+      map
+        (
+          p:
+          p
+          // {
+            key = "${file}: ${
+              if p.title or "" != "" then p.title else p.fieldConfig.defaults.displayName or ""
+            }";
+          }
+        )
+        (
+          lib.filter (
+            p:
+            lib.elem (p.type or null) [
+              "timeseries"
+              "gauge"
+              "stat"
+              "bargauge"
+            ]
+          ) (panelsOf (d.panels or [ ]))
+        )
+    ) dashboards
+  );
+  queryOf =
+    p: " ${lib.replaceStrings [ "\n" ] [ " " ] (toString (map (t: t.expr or "") (p.targets or [ ])))} ";
+  uses = m: p: lib.match ".*[^a-zA-Z0-9_:]${m}[^a-zA-Z0-9_:].*" (queryOf p) != null;
+  stepValues =
+    p:
+    lib.filter (v: v != null) (
+      map (s: s.value or null) (p.fieldConfig.defaults.thresholds.steps or [ ])
+    );
+  drawn =
+    p:
+    p.type != "timeseries"
+    || lib.elem (p.fieldConfig.defaults.custom.thresholdsStyle.mode or "off") [
+      "line"
+      "line+area"
+      "dashed"
+      "dashed+area"
+    ];
+  carries =
+    l: p:
+    drawn p
+    && lib.any (
+      v:
+      lib.elem v (stepValues p)
+      || p.fieldConfig.defaults.unit or "" == "percent" && lib.elem (100 - v) (stepValues p)
+    ) (lib.attrValues (alertLimits.levelsOf l));
+  shown = lib.attrNames (
+    lib.filterAttrs (_: l: lib.any (p: uses l.metric p && carries l p) graphed) alertLimits.limits
+  );
+  unlined = lib.unique (
+    lib.concatLists (
+      lib.mapAttrsToList (
+        n: l: map (p: "${p.key}: ${n}") (lib.filter (p: uses l.metric p && !carries l p) graphed)
+      ) alertLimits.limits
+    )
+  );
+  allowRows =
+    map
+      (r: {
+        key = lib.head (lib.splitString " | " r);
+        reason = lib.concatStringsSep " | " (lib.tail (lib.splitString " | " r));
+      })
+      (
+        lib.filter (r: r != "") (
+          lib.splitString "\n" (builtins.readFile ../modules/homelab/monitoring/rules/limits/allow.txt)
+        )
+      );
+  allowed = map (r: r.key) allowRows;
+  owed = lib.subtractLists shown alertNames ++ unlined;
+  rows = ns: lib.concatMapStrings (n: "\n  ${n}") ns;
   plainContext = lib.all (c: !(c ? outputs) && !(c.allOutputs or false)) (
     lib.attrValues (builtins.getContext promConfig)
   );
@@ -1067,6 +1171,20 @@ in
             '';
         # a dashboard file dropped from the repo leaves /etc/grafana-dashboards at the next switch, and Grafana, as
         # black-pi configures its provider, deletes the dashboard; the seeded disableDeletion = true must keep it
+        grafana-alert-limits =
+          assert lib.assertMsg (lib.sort lib.lessThan (lib.unique named) == lib.sort lib.lessThan declared)
+            "grafana-alert-limits: modules/homelab/monitoring/rules/limits/default.nix declares ${toString (lib.subtractLists named declared)} that no rule file names as @limit.<name>.<level>@";
+          assert lib.assertMsg (lib.subtractLists alertNames (lib.attrNames alertLimits.limits) == [ ])
+            "grafana-alert-limits: modules/homelab/monitoring/rules/limits/default.nix holds limits of no loaded alert: ${toString (lib.subtractLists alertNames (lib.attrNames alertLimits.limits))}";
+          assert lib.assertMsg (lib.subtractLists allowed owed == [ ])
+            "grafana-alert-limits: an alert with no panel showing its limit, or a panel graphing a limited series without its limit (attach it with alertLimits, or add a row with its reason to modules/homelab/monitoring/rules/limits/allow.txt):${rows (lib.subtractLists allowed owed)}";
+          assert lib.assertMsg
+            (lib.subtractLists owed allowed == [ ] && lib.length allowed == lib.length (lib.unique allowed))
+            "grafana-alert-limits: modules/homelab/monitoring/rules/limits/allow.txt must list exactly what is still owed; delete these rows:${rows (lib.subtractLists owed allowed)}";
+          assert lib.assertMsg (lib.all (
+            r: r.reason != ""
+          ) allowRows) "grafana-alert-limits: every row of rules/limits/allow.txt needs ' | <reason>'";
+          pkgs.runCommand "grafana-alert-limits" { } "touch $out";
         grafana-dashboard-removal =
           assert lib.assertMsg
             (

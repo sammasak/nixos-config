@@ -1797,6 +1797,7 @@ let
       description = "Longest time in 24 h that an open PR with no grade on its head had no reviewer, when over 20 min (FactoryReviewUnclaimed); 0 when every review started within 20 min.";
       expr = "max(max_over_time(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"}[24h]) > 1200)";
       present = "count(factory_state_unassigned_oldest_seconds{${picker},state=\"review\"})";
+      limits = [ "FactoryReviewUnclaimed" ];
     }
     {
       title = "7 Ready, slot free";
@@ -1811,6 +1812,7 @@ let
       present = "count(herdr_panes)";
       unit = "s";
       raw = true;
+      limits = [ "HerdrPaneBlocked.worker" ];
     }
     {
       title = "5 Deploy failed";
@@ -1827,6 +1829,7 @@ let
       present = "count(worker_heavy_lock_wait_seconds{${job}})";
       unit = "s";
       raw = true;
+      limits = [ "FactoryHeavyLockWait" ];
     }
   ];
   flow = [
@@ -2122,9 +2125,10 @@ in
     ]
     ++ lib.imap0 (
       i: f:
-      (if f.raw or false then rawTile else tile) f.title f.description (grid (i * 3) 59 3 3) (f.unit
-        or "s"
-      ) "(${f.expr}) or on () (0 * ${f.present})" failed
+      (if f.raw or false then rawTile else tile) f.title f.description (grid (i * 3) 59 3 3)
+        (f.unit or "s")
+        "(${f.expr}) or on () (0 * ${f.present})"
+        (failed // lib.optionalAttrs (f ? limits) { alertLimits = f.limits; })
     ) failures
   );
 }

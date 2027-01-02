@@ -54,7 +54,8 @@ let
   signinOverridden = extended {
     homelab.assistant.settings.ui.default_user_role = lib.mkForce "user";
   };
-  signinGuarded = lib.any (lib.hasInfix "overrides a pinned Open WebUI setting: DEFAULT_USER_ROLE.");
+  pinnedOverride = names: lib.any (lib.hasInfix "overrides a pinned Open WebUI setting${names}");
+  signinGuarded = pinnedOverride ": DEFAULT_USER_ROLE.";
   bootstrapMessage = lib.any (lib.hasInfix "WEBUI_ADMIN_PASSWORD as a literal");
   promptCut = {
     DEFAULT_MODEL_METADATA = builtins.toJSON {
@@ -112,18 +113,60 @@ let
       pinned = lib.elem n pinnedNames;
     }) wanted;
   acerEnv = acer.config.systemd.services.assistant.environment;
+  extend = m: (acer.extendModules { modules = [ m ]; }).config;
   flippedEnv =
-    (acer.extendModules {
-      modules = [
-        { systemd.services.assistant.environment.ENABLE_TAGS_GENERATION = lib.mkForce "True"; }
-      ];
-    }).config.systemd.services.assistant.environment;
+    (extend {
+      systemd.services.assistant.environment.ENABLE_TAGS_GENERATION = lib.mkForce "True";
+    }).systemd.services.assistant.environment;
   test =
     seed:
     import ../tests/assistant-vm.nix {
       inherit seed;
       acerPkgs = acer.pkgs;
     };
+  toggleKeys = [
+    "apps.enable"
+    "artifacts.enable"
+    "audio.realtime.enabled"
+    "audio.stt.engine"
+    "audio.stt.whisper_model"
+    "automations.enable"
+    "calendar.enable"
+    "canvas.enable"
+    "channels.enable"
+    "chat.context_compaction.enable"
+    "chat.context_compaction.token_cap"
+    "code_execution.enable"
+    "code_execution.engine"
+    "code_interpreter.enable"
+    "comments.enable"
+    "google_drive.enable"
+    "image_generation.enable"
+    "image_generation.prompt.enable"
+    "images.edit.enable"
+    "memories.enable"
+    "notes.enable"
+    "ollama.enable"
+    "onedrive.enable"
+    "openai.enable"
+    "subagents.enable"
+    "system_model.follow_up.enable"
+    "system_model.query.retrieval.enable"
+    "system_model.query.search.enable"
+    "system_model.tags.enable"
+    "tasks.enable"
+    "tether.enable"
+    "ui.banners"
+    "ui.enable_community_sharing"
+    "video_generation.enable"
+    "webui.url"
+  ];
+  unmanaged = extend {
+    homelab.assistant.settings.memories.enable = lib.mkForce null;
+    systemd.services.assistant.environment.ENABLE_MEMORIES = "True";
+  };
+  overridden = extend { homelab.assistant.settings.system_model.tags.enable = lib.mkForce true; };
+  guarded = pinnedOverride ": ENABLE_TAGS_GENERATION.";
 in
 {
   options.assistantPins = lib.mkOption {
@@ -132,7 +175,10 @@ in
     description = "Open WebUI settings acer's assistant.service must pin, by feature: each feature's check file adds its own set, and assistant-prompt-assertion requires every one pinned and holding this value; a name in two sets fails evaluation.";
   };
   config = {
-    assistantManaged.signin = signinKeys;
+    assistantManaged = {
+      signin = signinKeys;
+      toggles = toggleKeys;
+    };
     assistantPins = {
       inherit promptCut ownerChoice friendGuard;
       signin = {
@@ -188,6 +234,25 @@ in
               jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
               touch $out
             '';
+        managedCheck =
+          name: c:
+          pkgs.runCommand name
+            {
+              nativeBuildInputs = [ pkgs.jq ];
+              facts = builtins.toJSON (signinFacts c);
+              want = builtins.toJSON toggleKeys;
+            }
+            ''
+              fail() {
+                echo "assistant-toggles-managed: acer's Nix-managed Open WebUI settings lack a feature toggle: $1 $facts"
+                exit 1
+              }
+              jq -en --argjson f "$facts" --argjson w "$want" '$w - $f.rendered == []' || fail "declared"
+              file=$(jq -rn --argjson f "$facts" '$f.managed')
+              [ -n "$file" ] || fail "no OPEN_WEBUI_MANAGED_CONFIG"
+              jq -e --argjson w "$want" '$w - . == []' "$file" || fail "managed list"
+              touch $out
+            '';
       in
       {
         checks = lib.optionalAttrs (system == "x86_64-linux") {
@@ -211,10 +276,27 @@ in
               (
                 signinGuarded (messages signinOverridden)
                 && !(builtins.tryEval signinOverridden.system.build.toplevel.drvPath).success
-                && !lib.any (lib.hasInfix "overrides a pinned Open WebUI setting") (messages acer.config)
+                && !pinnedOverride "" (messages acer.config)
               )
               "assistant-signin-settings-guard-seed: setting ui.default_user_role to user through homelab.assistant.settings does not fail evaluation naming DEFAULT_USER_ROLE";
             pkgs.writeText "assistant-signin-settings-guard-seed" "ok";
+          assistant-toggles-managed = managedCheck "assistant-toggles-managed" acer.config;
+          assistant-toggles-managed-seed = pkgs.testers.testBuildFailure' {
+            name = "assistant-toggles-managed-seed";
+            drv = managedCheck "assistant-toggles-managed-raw" unmanaged;
+            expectedBuilderLogEntries = [
+              "assistant-toggles-managed: acer's Nix-managed Open WebUI settings lack a feature toggle"
+            ];
+          };
+          assistant-toggles-settings-guard-seed =
+            assert lib.assertMsg
+              (
+                guarded (messages overridden)
+                && !(builtins.tryEval overridden.system.build.toplevel.drvPath).success
+                && !pinnedOverride "" (messages acer.config)
+              )
+              "assistant-toggles-settings-guard-seed: switching system_model.tags.enable on through homelab.assistant.settings does not fail evaluation naming ENABLE_TAGS_GENERATION";
+            pkgs.writeText "assistant-toggles-settings-guard-seed" "ok";
           assistant-vm = test { };
           assistant-vm-signin-unmanaged-seed = pkgs.testers.testBuildFailure' {
             name = "assistant-vm-signin-unmanaged-seed";

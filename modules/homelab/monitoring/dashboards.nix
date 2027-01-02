@@ -38,8 +38,12 @@ let
   marksNoData = lib.any (
     m: m.type or null == "special" && lib.hasPrefix "null" (m.options.match or "")
   );
+  inherit (import ./rules/limits { inherit lib; }) panel;
   greyWhenEmpty =
-    p:
+    q:
+    let
+      p = panel q;
+    in
     p
     // lib.optionalAttrs (p ? panels) { panels = map greyWhenEmpty p.panels; }
     //
@@ -73,7 +77,9 @@ in
       jsonFiles ./dashboards
       // {
         "factory-limits.json" = import ./dashboards/factory-limits.nix { inherit lib; };
+        "factory-throughput.json" = import ./dashboards/factory-throughput.nix { inherit lib; };
         "factory-map.json" = import ./dashboards/factory-map.nix { inherit lib; };
+        "factory-workers.json" = import ./dashboards/factory-workers.nix { inherit lib; };
         "factory-work-item.json" = import ./dashboards/factory-work-item.nix { inherit lib; };
         "home.json" = import ./dashboards/home.nix { inherit lib; };
         "project.json" = import ./dashboards/project.nix { inherit lib; } { };

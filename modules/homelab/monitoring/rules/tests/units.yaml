@@ -10,6 +10,8 @@ tests:
         values: '0x10 1x30'
       - series: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",name="flake-check.service",state="failed"}'
         values: '0x10 1x30'
+      - series: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",name="deploy-acer-swift.service",state="failed"}'
+        values: '0x10 1x30'
     alert_rule_test:
       - eval_time: 20m
         alertname: NodeSystemdUnitFailed
@@ -28,6 +30,12 @@ tests:
               summary: "flake-check.service failed on acer-swift"
               description: "flake-check.service has been in the failed state on acer-swift for 15 minutes. Run systemctl status flake-check.service and journalctl -u flake-check.service there; systemctl reset-failed clears it once fixed."
               query: 'node_systemd_unit_state{job="node-exporter",node="acer-swift",state="failed"} == 1'
+              runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"
+          - exp_labels: {severity: warning, team: homelab, job: node-exporter, node: lenovo-21CB001PMX, name: deploy-acer-swift.service, state: failed}
+            exp_annotations:
+              summary: "deploy-acer-swift.service failed on lenovo-21CB001PMX"
+              description: "deploy-acer-swift.service has been in the failed state on lenovo-21CB001PMX for 15 minutes. Run systemctl status deploy-acer-swift.service and journalctl -u deploy-acer-swift.service there; systemctl reset-failed clears it once fixed."
+              query: 'node_systemd_unit_state{job="node-exporter",node="lenovo-21CB001PMX",state="failed"} == 1'
               runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#nodesystemdunitfailed"
 
   - interval: 1m

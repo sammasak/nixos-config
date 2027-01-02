@@ -180,7 +180,7 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
       - alert: FactoryReviewUnclaimed
-        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 20 * 60
+        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > @limit.FactoryReviewUnclaimed.warning@
         for: 5m
         labels:
           severity: warning
@@ -194,7 +194,7 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
       - alert: FactoryHeavyLockWait
-        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > 20 * 60
+        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > @limit.FactoryHeavyLockWait.warning@
         for: 5m
         labels:
           severity: warning
@@ -241,7 +241,7 @@ groups:
         labels:
           severity: warning
           team: shipping
-          notify: improvements
+          notify: coordinator
         annotations:
           summary: "{{ $value }} slots on {{ $labels.host }} are stuck"
           description: "For 15 min {{ $value }} slots on {{ $labels.host }} have held work entries with no live claim: they get no job until worker-reset empties them. Read the slot's worker_work_entries, then run worker-reset on that slot."
@@ -277,6 +277,21 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorynodelivery"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: find where the work waits on the review, mergeable and merged_not_live cards, then grade, merge or deploy it."
+      - alert: FactoryThroughputLow
+        expr: |
+          sum(factory_prs_delivered_24h{job="node-exporter"}) < @THROUGHPUT_LOW@ * sum(avg_over_time(factory_prs_delivered_24h{job="node-exporter"}[7d]))
+            and on () time() - max(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}) < 20 * 60
+        for: 6h
+        labels:
+          severity: warning
+          team: shipping
+        annotations:
+          summary: "The factory delivered {{ $value }} PRs in 24 h, under @THROUGHPUT_LOW_PERCENT@ % of its 7-day average"
+          description: "For 6 h factory_prs_delivered_24h, the deploy repository's PRs whose delivery finished in 24 h, has been under @THROUGHPUT_LOW_PERCENT@ % of its own average over 7 days while factory-outcomes wrote under 20 min ago: throughput is dropping. The throughput page shows which stage slowed: slots, queues, waiting, lead time, tokens or quotas."
+          query: 'sum(factory_prs_delivered_24h{job="node-exporter"}) and on () sum(avg_over_time(factory_prs_delivered_24h{job="node-exporter"}[7d]))'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorythroughputlow"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-throughput"
+          next_action: "Coordinator: open the throughput page, find the panel that fell with delivery, and act on its limit."
       - alert: FactoryFixRoundsOverBound
         expr: |
           sum(increase(factory_transition_total{job="node-exporter",machine="work-item",from="fix",event="head_pushed"}[7d]))

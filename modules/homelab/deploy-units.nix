@@ -84,10 +84,7 @@ let
           at = times calendar;
           wake = lib.findFirst (w: days w == days calendar) null (lib.toList power.wake);
         in
-        at == null
-        || wake == null
-        || early h n wake at.first
-        || at.last + timeout * 60 + 120 > minutes power.off
+        at == null || wake == null || early h n wake at.first || at.last + timeout * 60 > minutes power.off
       ) (lib.toList hc.calendar)
     ) ([ h ] ++ gating hc);
   outsideWindow = lib.filterAttrs (h: hc: outside h hc != [ ]) cfg.hosts;
@@ -124,7 +121,7 @@ in
     refuseHeavyBuilds = lib.mkEnableOption "refusing a deploy whose host would build a derivation that is not preferLocalBuild, neither on the target nor in its substituters, or whose count is unknown (deploy-due --refuse-heavy); off, the count is only recorded as the deploy record's heavy_builds";
     hosts = lib.mkOption {
       default = { };
-      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run ending its 2 h bound two hours before power-off. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
+      description = "The deployed hosts by flake attribute, each with its timer's OnCalendar, one HH:MM, an hourly HH..HH:MM or HH..HH:MM/N every N minutes; a windowed host's inside its power window, its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off. One host is deployed and read at a time, its live reading included: each deploy unit holds RuntimeDirectory /run/deploy-active/<h> and starts only while /run/deploy-active is empty (ConditionDirectoryNotEmpty=!/run/deploy-active), and every one is ordered after acer-swift's and the deployer's after every other's, so a deploy fired while one it is ordered after runs waits for it to end and then checks the condition, and one fired while any other runs skips its run, which its timer's next run retries. While the host and every windowed node it needs are on duty (sam.fleet.hosts.<h>.alwaysOnUntilOwnerSays), its timer keeps these hours and runs every day.";
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
@@ -183,7 +180,7 @@ in
               "${h} at ${lib.concatStringsSep ", " (lib.toList hc.calendar)} is not inside the window of ${lib.concatStringsSep " and " (outside h hc)}"
             ) outsideWindow
           )
-        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), with ${toString timeout} h to spare before power-off and two hours more (sam.fleet.hosts.<h>.power).";
+        }: a deploy runs inside its host's power window and each needed node's, after the fleet builder's nix-builder-window opens (its earliest OnCalendar time; a window that opens late, at an hourly retry, skips that day's run; a builder on duty, sam.fleet.hosts.<builder>.alwaysOnUntilOwnerSays, keeps it open around the clock, so no opening bounds the deploy), its last run's ${toString timeout} h bound, the lane's wait and the deploy, ending by power-off (sam.fleet.hosts.<h>.power).";
       }
     ];
 
@@ -194,6 +191,10 @@ in
             if h == "acer-swift" then "origin/main" else "acer's last good sha"
           } to ${h}; TimeoutStartSec bounds its conditions (the gate's ssh included), the lane wait and the deploy";
           restartIfChanged = false;
+          unitConfig.ConditionDirectoryNotEmpty = "!/run/deploy-active";
+          after = map (n: "deploy-${n}.service") (
+            if h == deployerAttr then lib.attrNames cfg.hosts else lib.optional (h != "acer-swift") "acer-swift"
+          );
           environment = {
             GH_NO_UPDATE_NOTIFIER = "1";
             GH_PROMPT_DISABLED = "1";
@@ -210,6 +211,7 @@ in
             Type = "oneshot";
             User = user;
             StateDirectory = "deploy";
+            RuntimeDirectory = "deploy-active/${h}";
             Slice = "system-nixwork.slice";
             MemoryMax = "6G";
             MemorySwapMax = 0;
@@ -285,6 +287,11 @@ in
             LoadCredential = [ "ntfy-auth:${config.sops.templates."ntfy-publish.header".path}" ];
           };
           script = ''
+            url=${lib.escapeShellArg fleet.pageUrl}
+            now=$(${pkgs.coreutils}/bin/date +%H:%M)
+            if [[ ! "$now" < ${fleet.night.start} ${
+              if fleet.night.start > fleet.night.end then "||" else "&&"
+            } "$now" < ${fleet.night.end} ]]; then url=${lib.escapeShellArg fleet.improvementsUrl}; fi
             ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 --retry-connrefused --retry-all-errors -H "Priority: high" -H @"$CREDENTIALS_DIRECTORY/ntfy-auth" -d "reboot pending ${h}: deployed as its next boot, systemd or kernel changed; ${
               if windowed h then
                 "it boots it at its next wake"
@@ -292,7 +299,7 @@ in
                 "it is the deployer and never reboots itself: reboot it by hand when its sessions allow"
               else
                 "deploy-${h}-reboot reboots it, paging, once no guest runs (stop them first), no claude or pi runs and no heavy-work lock is held"
-            }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" ${lib.escapeShellArg fleet.pageUrl}
+            }. Detail: /var/lib/deploy/${h}.boot on ${fleet.deployer}" "$url"
           '';
         };
       }) units
@@ -358,6 +365,7 @@ in
         h: _:
         lib.nameValuePair "deploy-${h}" {
           unit = "deploy-${h}";
+          nightUrl = fleet.improvementsUrl;
           message = "deploy of ${h} failed: journalctl -u deploy-${h} on ${fleet.deployer}";
         }
       ) units

@@ -141,6 +141,9 @@ scheduled run passes, the retry of the same head included. The check units thems
 they are started with `--collect` and unloaded at once, and a red gate exits 0, so NodeSystemdUnitFailed stays quiet.
 The description names the checks with a gate failure in 24 h (`shipping_gate_step_last_failure_timestamp_seconds`,
 step `nixos-flake-check`, from lenovo's shipping metrics; #2324 row 9), and none recorded when that series is empty.
+It names the heads with a failed scheduled gate record on that host in 7 days (`node_sha:flake_check_gate_failed:count7d`,
+the Loki ruler's count by host and sha), none recorded when there is none. It carries `notify="coordinator"` and goes to
+homelab-coordinator with no night mute (#2385); the owner page does not get it.
 First: on acer, `journalctl -u 'check-*' -o short-iso --since -12h` for the failed unit, and
 `jq . /var/lib/scheduled-gate/state.json` for its head, step and check, and the last green head. Rerun the check alone
 in a checkout of that head: `nix build -L .#checks.x86_64-linux.<check>`, or `nix eval --raw
@@ -347,8 +350,8 @@ First: `gh pr list --repo sammasak/<repo> --state open`, the PR's last `Grade:` 
 
 Fires: for 90 min, the deploy records on lenovo (`/var/lib/deploy/<host>.sha`) of the picker slot hosts name more than
 one sha (`factory_slot_host_deployed_info`). A host with no record is left out. Who acts: the coordinator, by deploying
-origin/main to the host that is behind. msi's deploy timer runs 09 to 16:10 on weekdays and 12 to 16:10 at weekends
-(09 to 16:10 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
+origin/main to the host that is behind. msi's deploy timer runs 09:10 to 18:55 on weekdays and 11:10 to 18:55 at
+weekends (09:10 to 18:55 every day while msi is on duty), so a merge after that skews acer and msi until a hand deploy; msi
 still works as a slot overnight on the older sha, which is the hazard.
 It goes to homelab-improvements.
 First: `just deploy HOST` on lenovo for the host behind, then its `deploy-HOST.service` journal.
@@ -372,7 +375,8 @@ Fires: for 15 min (#2324 row 2: a slot with leftover work and no pane sat 81 min
 over 15 min (`worker_cpu_usage_nanoseconds`, CPUUsageNSec of `container@<slot>`) stayed under 0.05 cores, or has no
 reading: it gets no job until worker-reset empties it. A guest still working, such as a worker waiting on its own
 background subagent, counts as busy, and so does one with a process that has the heavy-work lock open
-(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It goes to homelab-improvements, not the owner page.
+(`worker_heavy_lock_open`, waiting for the lock or holding it while the host's nix-daemon builds, #2073). It carries
+`notify="coordinator"` and goes to homelab-coordinator with no night mute (#2385), not the owner page.
 First: read that slot's `worker_work_entries`, then run worker-reset on that slot.
 
 ## FactoryDeployBatchFailed
@@ -393,6 +397,15 @@ none) has not risen. A delivery ageing out of the window lowers the count and do
 The shipping night mute holds it, so it pages by day only.
 First: `factory_state_items` by state for where the work waits (review, mergeable, merged_not_live), then the
 FactoryPrReadyToMerge and FactoryNotLiveOnHost runbooks above.
+
+## FactoryThroughputLow
+
+Fires: for 6 h, `factory_prs_delivered_24h` (deploy-repository PRs whose delivery finished in 24 h) summed is under
+half its own `avg_over_time` over 7 days, while `factory_outcomes_last_run_timestamp_seconds` is under 20 min old. The
+ratio is `throughputLow` in `modules/homelab/monitoring/rules/factory.nix`, which also draws the line on the
+throughput page (`/d/factory-throughput`). A stale exporter holds it off: FactoryOutcomesStale covers that.
+First: open the throughput page over 7 days and find the panel that fell with Delivered (busy slots, ready items,
+waiting past a limit, lead time, quotas), then take that panel's alert runbook.
 
 ## FactoryFixRoundsOverBound
 

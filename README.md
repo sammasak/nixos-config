@@ -67,7 +67,7 @@ and [docs/flake-wiring.md](docs/flake-wiring.md).
 
 Everything goes through the [Justfile](Justfile). `HOST` is the flake
 attribute. `build`, `diff`, `switch` and `audit-candidate` default it to the machine you are on;
-`deploy`, `dry-activate` and `checks` require it.
+`deploy` and `dry-activate` require it.
 
 ```bash
 just build  [HOST]      # build without activating
@@ -147,7 +147,7 @@ Use modules + roles, not ad-hoc host edits.
 
 ## Further Reading
 
-- [CLAUDE.md](CLAUDE.md): working rules, secrets scopes, Claude Code / Codex
+- [CLAUDE.md](CLAUDE.md): working rules, Claude Code / Codex
   delivery, Comment Ban and conventions.
 - [docs/pi.md](docs/pi.md): the Pi coding agent module (enabled on lenovo and
   acer-swift).

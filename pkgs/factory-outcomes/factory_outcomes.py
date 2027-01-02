@@ -149,12 +149,15 @@ STATES = ("ready", "running", "hold", "parked")
 POOLS = {f"{POOL}{s}" for s in STATES}
 PAUSE = f"{POOL}pause"
 CLASSES = ("epic", "question", "needs-owner", "blocked", "tracking")
+HELD = re.compile(r"^(Held|Unparsed|Blocked-by): ", re.MULTILINE)
+HOLD_REASONS = (*CLASSES, "held", "unparsed", "blocked-by", "none")
 ISSUES = """query($owner: String!, $name: String!, $states: [IssueState!], $since: DateTime, $after: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 50, after: $after, states: $states, filterBy: {createdBy: $owner, since: $since}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number author { login } createdAt
+        comments(last: 10) { nodes { author { login } body } }
         timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
           pageInfo { hasNextPage }
           nodes {
@@ -229,6 +232,10 @@ METRICS = {
     "factory_role_tokens_24h": "Tokens of every harness session in the last 24 h by role: coordinator, pane or slot.",
     "factory_role_cost_usd_24h": "Estimated USD cost of every harness session in the last 24 h by role and host.",
     "factory_state_items": "Items in each state now.",
+    "factory_hold_items": "The hold items of factory_state_items by reason: the class label, else the kind of the "
+    "newest Held:, Unparsed: or Blocked-by: line of the owner's among the last 10 comments (an older hold's line "
+    "included), else none.",
+    "factory_state_unlinked_items": "Items in each state that are a pull request with no closing issue (repo!N).",
     "factory_state_oldest_seconds": "Age in its state of the oldest item in each state, 0 when none.",
     "factory_state_breaches_total": "Entries into a state that passed its limit.",
     "factory_state_dwell_seconds_sum": "Seconds items spent in a state they left.",
@@ -239,6 +246,9 @@ METRICS = {
     "factory_state_unassigned_oldest_seconds": "Age in its state of the oldest unassigned item in each state, 0 when "
     "none.",
     "factory_free_slots": "Free picker slots that take each job kind.",
+    "factory_slot_since_timestamp_seconds": "Per --slots slot, when it took its open job, else when it was last freed, "
+    "0 when no transition says; labelled with its busy, free, stuck or off state, whether its window is open or "
+    "closed, and the open job's kind and item.",
     "factory_slot_host_deployed_info": "1 per picker slot host with a deploy record, labelled with its deployed sha.",
     "factory_pool_branches_without_pr": "Branches under refs/heads/pool/ with commits the default branch lacks and "
     "no pull request (any state) at their tip commit.",
@@ -255,9 +265,10 @@ METRICS = {
     "factory_slot_item_mismatch_info": "1 per picker slot that had such a cycle, labelled with the newest one's "
     "launched and closed items and its start (UTC).",
     "factory_github_rate_remaining": "Requests left in the current window of a GitHub API rate limit (core: REST, "
-    "graphql) of the owner's login, as gh api rate_limit reads it on the deployer.",
-    "factory_github_rate_read_up": "1 when gh api rate_limit answered with both limits whole, else 0; apart from "
-    "factory_outcomes_source_failed, which holds the picker's WIP count unknown.",
+    "graphql) of the owner's login, from the X-Ratelimit headers of one real call each on the deployer.",
+    "factory_github_rate_read_up": "1 when both calls answered, a 403 included, with whole rate headers, else 0; "
+    "apart from factory_outcomes_source_failed, which holds the picker's WIP count unknown.",
+    "factory_github_rate_used": "Requests spent in the current window of that GitHub API rate limit.",
     "factory_github_rate_limit": "Requests a window of that GitHub API rate limit allows.",
     "factory_github_rate_reset_timestamp_seconds": "Unix time that window resets.",
     "factory_outcomes_source_failed": "1 when the source failed this run, else 0.",
@@ -530,18 +541,24 @@ def graphql(query: str, owner: str, repo: str, after: str | None, *fields: str) 
     return repository
 
 
-def rate() -> dict[str, tuple[float, float, float]]:
-    """Remaining, limit and reset of the owner's core and graphql rate limits; the call itself costs none."""
-    argv = ["gh", "api", "rate_limit"]
-    r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=budget(argv, 20))
-    if r.returncode != 0:
-        raise RuntimeError(f"gh api rate_limit: rc {r.returncode}: {r.stderr.strip()[-300:]}")
-    found = json.loads(r.stdout)["resources"]
-    read = {k: (float(found[k]["remaining"]), float(found[k]["limit"]), float(found[k]["reset"]))
-            for k in ("core", "graphql")}
-    if any(not 0 <= left <= cap or cap <= 0 for left, cap, _ in read.values()):
-        raise ValueError(f"gh api rate_limit: remaining outside 0..limit: {read}")
-    return read
+def headed(resource: str, *argv: str) -> tuple[float, float, float, float]:
+    cmd = ["gh", "api", "-i", *argv]
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=budget(cmd, 20))
+    head = {k.lower(): v for k, _, v in (line.partition(": ") for line in
+                                         itertools.takewhile(bool, r.stdout.splitlines()[1:]))}
+    if head.get("x-ratelimit-resource") != resource:
+        raise RuntimeError(f"gh api {argv[0]}: rc {r.returncode}, no {resource} headers: {r.stderr.strip()[-300:]}")
+    left, cap, reset, used = (float(head[f"x-ratelimit-{k}"]) for k in ("remaining", "limit", "reset", "used"))
+    if not 0 <= left <= cap or cap <= 0:
+        raise ValueError(f"gh api {argv[0]}: {resource} remaining {left} outside 0..{cap}")
+    return left, cap, reset, used
+
+
+def rate(owner: str) -> dict[str, tuple[float, float, float, float]]:
+    """Remaining, limit, reset and used of the owner's core and graphql rate limits, from the headers of one real
+    call each, a refused one included: gh api rate_limit read 4767 core left while calls got 403 with 0 (#2677)."""
+    return {"core": headed("core", f"users/{owner}"),
+            "graphql": headed("graphql", "graphql", "-f", "query={viewer{login}}")}
 
 
 def mine(nodes: list[dict[str, Any]], login: str) -> list[dict[str, Any]]:
@@ -731,6 +748,20 @@ def pr_state(pr: dict[str, Any], verdicts: list[Grade], awaiting: bool, before: 
     return "review", max([epoch(pr["createdAt"]), *pushed, *(epoch(g.at) for g in verdicts if g.at)]), ""
 
 
+def hold_reason(issue: dict[str, Any], tl: Timeline) -> str:
+    """Why a held issue is held: its class label, else the kind of the newest Held:, Unparsed: or Blocked-by: line of
+    its last comments, else none."""
+    said = reversed([m for c in (issue.get("comments") or {}).get("nodes") or []
+                     for m in HELD.findall(c.get("body") or "")])
+    return tl.now[0] if tl.now[0] != "none" else next(said, "none").lower()
+
+
+def hold_reasons(repo: str, nodes: list[dict[str, Any]], timelines: dict[int, Timeline]) -> dict[str, str]:
+    """The reason of each open issue on hold, by its item key."""
+    return {f"{repo}#{i['number']}": hold_reason(i, tl) for i in nodes
+            if (tl := timelines.get(i["number"])) and tl.open and tl.now[1] == "hold"}
+
+
 def items(repo: str, timelines: dict[int, Timeline], prs: list[tuple[dict[str, Any], tuple[str, float, str] | None]]
           ) -> dict[str, Item]:
     """Each item of one repository in its one state: an issue (repo#N) by its pool label, overridden by its PR's state
@@ -823,6 +854,21 @@ def free_by_kind(states: dict[tuple[str, str], str], picked: list[dict[str, Any]
             for k in dict.fromkeys(k for e in picked for k in e.get("kinds", []))}
 
 
+def slot_since(states: dict[tuple[str, str], str], picked: list[dict[str, Any]], state: State, now: datetime
+               ) -> list[tuple[dict[str, str], float]]:
+    """Per --slots slot: its state (off when its worker reports nothing), its window at `now` as the picker's
+    windowed() reads it, and, unless free or off, the kind and item of its open job, with the time from state.jobs."""
+    found = []
+    for e in picked:
+        host, slot = e["host"], e["slot"]
+        sid, st = f"{host}-{slot}", states.get((host, slot), "off")
+        kind, since = state.jobs.get(sid, ("", 0.0))
+        item = state.cycles.get(sid, ("", 0.0))[0] if st in ("busy", "stuck") else ""
+        found.append(({"host": host, "slot": slot, "state": st, "window": "closed" if windowed(e, now) is None
+                       else "open", "kind": kind if item else "", "item": item}, since))
+    return found
+
+
 def unassigned(current: dict[str, Item], tasks: list[dict[str, str]]) -> dict[str, Item]:
     """The items not on hold that no worker_task_info names: repo#N or repo!N by its repo and number N."""
     named = {(t.get("repo", ""), t.get("issue", "")) for t in tasks}
@@ -903,6 +949,7 @@ class State:
     cycles: dict[str, tuple[str, float]] = field(default_factory=dict)
     mismatched: dict[str, tuple[str, str, float]] = field(default_factory=dict)
     cursor: str = ""
+    jobs: dict[str, tuple[str, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -958,7 +1005,9 @@ def load_state(path: pathlib.Path) -> State:
                       ((k, typed(v, list)) for k, v in typed(data.get("cycles") or {}, dict).items())},
                      {k: (typed(a, str), typed(b, str), float(typed(t, NUM))) for k, (a, b, t) in
                       ((k, typed(v, list)) for k, v in typed(data.get("mismatched") or {}, dict).items())},
-                     typed(data.get("cursor") or "", str))
+                     typed(data.get("cursor") or "", str),
+                     {k: (typed(e, str), float(typed(t, NUM))) for k, (e, t) in
+                      ((k, typed(v, list)) for k, v in typed(data.get("jobs") or {}, dict).items())})
     except (TypeError, ValueError, OverflowError):
         print(f"factory-outcomes: {path} malformed, read as empty", file=sys.stderr)
         return State({}, set())
@@ -968,7 +1017,7 @@ def dump(state: State) -> str:
     return json.dumps({"deployed": state.deployed, "hosts": sorted(state.hosts),
                        "items": state.items, "breached": sorted(state.breached), "counters": state.counters,
                        "unattended": state.unattended, "same": sorted(state.same), "cycles": state.cycles,
-                       "mismatched": state.mismatched, "cursor": state.cursor}, sort_keys=True)
+                       "mismatched": state.mismatched, "cursor": state.cursor, "jobs": state.jobs}, sort_keys=True)
 
 
 CPU = "max by (node, slot) (rate(worker_cpu_usage_nanoseconds[15m])) / 1e9"
@@ -1042,8 +1091,11 @@ def cycle(state: State, lines: list[tuple[float, str]]) -> None:
         sid, item = f.get("slot", ""), f.get("item", "")
         if f.get("result") != "transition" or not sid:
             continue
+        if f.get("to") == "free":
+            state.jobs[sid] = ("", at)
         if f.get("from") == "free":
             state.cycles[sid] = (item, at)
+            state.jobs[sid] = (f.get("event", ""), at)
         elif f.get("to") == "free" and sid in state.cycles:
             launched, start = state.cycles.pop(sid)
             if item != launched:
@@ -1292,6 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     staged = frozenset(h for h in deploys if (pathlib.Path(a.deploy_dir) / f"{h}.boot").exists())
     window = datetime.fromtimestamp(since, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     current: dict[str, Item] = {}
+    why: dict[str, str] = {}
     read: set[str] = set()
     pulled: set[str] = set()
     for repo in a.repos.split(","):
@@ -1308,6 +1361,8 @@ def main(argv: list[str] | None = None) -> int:
             out.add("factory_outcomes_source_truncated", 1 if capped else 0, source=f"{repo}-issues")
             out.add("factory_outcomes_source_truncated", 1 if cut else 0, source=f"{repo}-issue-timeline")
         held = None if timelines is None else paused(timelines, cut or capped)
+        if timelines is not None:
+            why |= hold_reasons(repo, found, timelines)
         if held is not None:
             out.add("factory_repo_paused", 1 if held else 0, repo=repo)
         try:
@@ -1343,6 +1398,9 @@ def main(argv: list[str] | None = None) -> int:
             ages = [now.timestamp() - it.since for it in current.values() if (it.repo, it.state) == (repo, s)]
             out.add("factory_state_items", len(ages), repo=repo, state=s)
             out.add("factory_state_oldest_seconds", max(ages, default=0.0), repo=repo, state=s)
+            out.add("factory_state_unlinked_items", sum(1 for k, it in current.items()
+                                                        if (it.repo, it.state) == (repo, s) and "!" in k),
+                    repo=repo, state=s)
             for name, counter in (("factory_state_breaches_total", "breaches"),
                                   ("factory_state_dwell_seconds_sum", "dwell_sum"),
                                   ("factory_state_dwell_seconds_count", "dwell_count")):
@@ -1350,6 +1408,9 @@ def main(argv: list[str] | None = None) -> int:
             for le in DWELL_LE:
                 n = state.counters.get(f"dwell_bucket\t{repo}\t{s}\t{le}", 0.0)
                 out.add("factory_state_dwell_seconds_bucket", n, repo=repo, state=s, le=le)
+        holding = [why.get(k, "none") for k, it in current.items() if (it.repo, it.state) == (repo, "hold")]
+        for reason in HOLD_REASONS:
+            out.add("factory_hold_items", holding.count(reason), repo=repo, reason=reason)
         out.add("factory_unattended_merges_total", state.counters.get(f"unattended\t{repo}", 0.0), repo=repo)
     for repo in a.repos.split(","):
         try:
@@ -1367,13 +1428,14 @@ def main(argv: list[str] | None = None) -> int:
                                 (h for h in heads if now.timestamp() - h < 14 * 24 * 3600), default=now.timestamp()))):
             out.add(name, value, repo=repo)
     try:
-        limits = rate()
+        limits = rate(a.owner)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
         print(f"factory-outcomes: github rate: {e}", file=sys.stderr)
         limits = {}
     out.add("factory_github_rate_read_up", 1 if limits else 0)
-    for resource, (left, cap, reset) in limits.items():
+    for resource, (left, cap, reset, used) in limits.items():
         out.add("factory_github_rate_remaining", left, resource=resource)
+        out.add("factory_github_rate_used", used, resource=resource)
         out.add("factory_github_rate_limit", cap, resource=resource)
         out.add("factory_github_rate_reset_timestamp_seconds", reset, resource=resource)
     picked = json.loads(pathlib.Path(a.slots).read_text())
@@ -1393,6 +1455,9 @@ def main(argv: list[str] | None = None) -> int:
     for (host, s), n in sorted(slots(work, tasks, claims(state.items), listed, cpu, waiting).items()):
         out.add("factory_slots", n, host=host, state=s)
     if whole:
+        for labels, since in slot_since(slot_states(work, tasks, claims(state.items), listed, cpu, waiting), picked,
+                                        state, now):
+            out.add("factory_slot_since_timestamp_seconds", since, **labels)
         for kind, n in sorted(free_by_kind(slot_states(work, tasks, claims(state.items), listed, cpu), picked,
                                            now).items()):
             out.add("factory_free_slots", n, kind=kind)
