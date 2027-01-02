@@ -126,10 +126,13 @@ def argv_env(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str]
 
 
 def prove(tmp: Path, repo: str, bare: Path, prs: list[int], checks: list[str],
-          extra: tuple[str, ...] = (), path: str = "", keep: bool = False) -> subprocess.CompletedProcess[str]:
+          extra: tuple[str, ...] = (), path: str = "", keep: bool = False,
+          green: bool = False) -> subprocess.CompletedProcess[str]:
     argv, env = argv_env(tmp, repo, bare, prs, checks)
     if not keep:
         (tmp / "home" / ".cache" / "prove-pr" / "main-toplevels.json").unlink(missing_ok=True)
+    if not green:
+        (tmp / "home" / ".cache" / "prove-pr" / "green-trees.json").unlink(missing_ok=True)
     argv[3:3] = extra
     (tmp / "store-built").unlink(missing_ok=True)
     env["PATH"] = path or env["PATH"]
@@ -171,11 +174,14 @@ with tempfile.TemporaryDirectory() as t:
     gh_runs, gh_fail = tmp / "gh-runs", tmp / "gh-fail"
     gh_body = tmp / "gh-body"
     gh_state = tmp / "gh-state"
+    gh_stat = tmp / "gh-statuses"
     grades = tmp / "grades"
     (tmp / "bin" / "gh").write_text(f"#!/bin/sh\ncase \"$*\" in *\"/comments --jq\"*) n=${{3%/comments}}; n=${{n##*/}}; "
                                     f"echo \"$n\" >> {grades}-reads; [ -e {grades}-fail ] && exit 1; "
                                     f"if [ -e {grades}-$n ]; then cat {grades}-$n; else printf '\"Grade: 9/10 (head %s)"
                                     f"\\\\nEvidence: t -> ok\"\\n' \"$(git rev-parse -q --verify refs/prove/$n)\"; fi; exit 0;; "
+                                    f"*/commits/*/statuses) h=${{2%/statuses}}; h=${{h##*/}}; echo \"$h\" >> {gh_stat}-reads; "
+                                    f"[ -e {gh_stat}-fail ] && exit 1; cat {gh_stat}-$h 2>/dev/null || echo '[]'; exit 0;; "
                                     f"*\"--jq .state\"*) n=${{2##*/}}; "
                                     f"echo \"$n\" >> {gh_state}-reads; [ -e {gh_state}-fail ] && exit 1; "
                                     f"cat {gh_state}-$n 2>/dev/null || echo open; exit 0;; "
@@ -194,7 +200,7 @@ with tempfile.TemporaryDirectory() as t:
     check("a stack posts no status", (gh_runs.exists(), "status: none posted" in out), (False, True))
     check("the last line names rc, main and seconds", re.fullmatch(
         rf"prove-pr: rc=1 main={main12 and main12.group(1)} seconds=\d+ prs=3 batch=0 hosts_evaluated=0 "
-        r"hosts_reused=0 built=0", out.splitlines()[-1]) is not None, True)
+        r"hosts_reused=0 built=0 tree_reused=0", out.splitlines()[-1]) is not None, True)
     check("main printed", re.search(r"^main=([0-9a-f]{40})$", out, re.M) is not None, True)
     for n, h in heads.items():
         check(f"#{n} head printed", re.search(rf"^#{n} head={h} merge=[0-9a-f]{{40}} tree=[0-9a-f]{{40}}$", out,
@@ -337,13 +343,156 @@ with tempfile.TemporaryDirectory() as t:
           (1, False, ["#61 #62 #63 #64", "#65 #66"], 2,
            [(heads[n], "failure" if n < 65 else "success") for n in range(61, 67)],
            [("TIMEOUT total=2s ", "4")] * 4 + [("", "2")] * 2))
+    main12 = git(bare, "rev-parse", "main")[:12]
+    Path(f"{gh_stat}-{heads[62]}").write_text(json.dumps([
+        {"context": "other", "state": "failure", "description": "x"},
+        {"context": "prove/pr-plus-main", "state": "success", "description": f"main={main12} tree=abc 5s hosts=1/1"},
+        {"context": "prove/pr-plus-main", "state": "failure", "description": f"main={main12} tree=abc 5s"}]))
+    Path(f"{gh_stat}-{heads[63]}").write_text(json.dumps([
+        {"context": "prove/pr-plus-main", "state": "success", "description": "main=000000000000 tree=abc 5s"}]))
+    Path(f"{gh_stat}-{heads[64]}").write_text("not json\n")
+    Path(f"{gh_stat}-reads").unlink(missing_ok=True)
+    runs.unlink(missing_ok=True)
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "parts", bare, [61, 62, 63, 64], [f"echo run >> {runs}; if [ -e slow ]; then sleep 20; fi"],
+              ("--batch", "--total", "2"))
+    check("batch: a timed out part keeps a member's success on the same main, overwrites one on an older main, and "
+          "posts TIMEOUT where the read found none or failed (#2689)",
+          (p.returncode, posted(), f"status prove/pr-plus-main kept green on {heads[62][:12]}: a timeout does not "
+           f"replace a success on main {main12}" in p.stdout,
+           sorted(Path(f"{gh_stat}-reads").read_text().split()) if Path(f"{gh_stat}-reads").exists() else None),
+          (1, [(heads[n], "failure") for n in (61, 63, 64)], True, sorted(heads[n] for n in (61, 62, 63, 64))))
+    Path(f"{gh_stat}-fail").touch()
+    gh_runs.unlink(missing_ok=True)
+    p = prove(tmp, "parts", bare, [61, 62], [f"echo run >> {runs}; if [ -e slow ]; then sleep 20; fi"],
+              ("--batch", "--total", "2"))
+    Path(f"{gh_stat}-fail").unlink()
+    Path(f"{gh_stat}-reads").unlink(missing_ok=True)
+    check("batch: a failed status read posts the TIMEOUT as before (#2689)",
+          (p.returncode, posted(), "kept green" in p.stdout), (1, [(heads[61], "failure"), (heads[62], "failure")], False))
     bound = tmp / "part-bound"
-    p = prove(tmp, "parts", bare, [62, 63], [f"tr '\\0' ' ' < /proc/$PPID/cmdline >> {bound}"],
-              ("--batch", "--total", "7200"))
-    left = bound.read_text().split() if bound.exists() else []
-    check("batch: a part's deadline is capped at 1800 s, below a larger --total (#2532)",
-          (p.returncode, left[:3], 1700 < int(left[3]) <= 1800 if len(left) > 3 and left[3].isdigit() else left),
-          (0, ["timeout", "-k", "30"], True))
+    for prs, total, low, high in (([62, 63, 64, 65], 7200, 2600, 2700), ([62], 7200, 1250, 1350),
+                                  ([62, 63, 64, 65], 2000, 1900, 2000)):
+        bound.unlink(missing_ok=True)
+        p = prove(tmp, "parts", bare, prs, [f"tr '\\0' ' ' < /proc/$PPID/cmdline >> {bound}"],
+                  ("--batch", "--total", str(total)))
+        left = bound.read_text().split() if bound.exists() else []
+        check(f"batch: a part of {len(prs)} with --total {total} gets a deadline of at most {high} s (#2532, #2689)",
+              (p.returncode, left[:3], low < int(left[3]) <= high if len(left) > 3 and left[3].isdigit() else left),
+              (0, ["timeout", "-k", "30"], True))
+
+    green_state = tmp / "home" / ".cache" / "prove-pr" / "green-trees.json"
+    green_nix = tmp / "green-nix"
+    nix_before = (tmp / "bin" / "nix").read_text()
+    devenv_before = (tmp / "bin" / "devenv").read_text()
+    (tmp / "bin" / "nix").write_text(
+        f"#!/bin/sh\necho \"$*\" >> {green_nix}\ncase \"$*\" in *\"c: c.drvPath\"*) echo '{{}}'; exit 0;; "
+        "*definitionsWithLocations*) echo '[]'; exit 0;; *\"nixosConfigurations --apply builtins.attrNames\"*) "
+        f"[ -e {tmp / 'hosts-bad'} ] && echo '{{}}' && exit 0;; esac\n{HOSTS_SH}exit 0\n")
+    green_base = {"scripts/lint_ratchet.py": f"import os, time\nos.path.exists({str(tmp / 'ratchet-slow')!r}) and "
+                                             "time.sleep(3)\nprint('glue')\n",
+                  "scripts/lint-marker-grammar.py": f"import os, sys\nsys.exit(os.path.exists({str(tmp / 'lint-red')!r}))\n"}
+    gbare, gheads = remote(tmp, "green", green_base, {71: {"ga": "1\n"}, 72: {"gb": "1\n"}, 73: {"gc": "1\n"},
+                                                      77: {"flake.lock": "{}\n"}})
+    gsrc, m0 = tmp / "green-src", git(gbare, "rev-parse", "main")
+
+    def green_run(prs: list[int], extra: tuple[str, ...] = (), keep: bool = True,
+                  at: Path = gbare) -> tuple[subprocess.CompletedProcess[str], bool]:
+        green_nix.unlink(missing_ok=True)
+        gh_runs.unlink(missing_ok=True)
+        q = prove(tmp, "nixos-config", at, prs, [], extra, green=keep)
+        return q, green_nix.exists()
+
+    def green_read() -> object:
+        return json.loads(green_state.read_text()) if green_state.is_file() else None
+
+    p, _ = green_run([71, 72], ("--batch",), keep=False)
+    tree = re.findall(r"^#72 head=\S+ merge=\S+ tree=([0-9a-f]{40})$", p.stdout, re.M)
+    tree = tree[0] if tree else ""
+    check("a passing batch records its stack's tree sha with main, hosts and counts in green-trees.json (#2689)",
+          (p.returncode, green_read()), (0, {tree: {"main": m0, "hosts": [1, 1, []], "counts": [0, 0]}}))
+    git(gsrc, "checkout", "-q", "--detach", m0)
+    m1 = commit(gsrc, {"ga": "1\n"}, "squash of 71")
+    git(gsrc, "push", "-q", str(gbare), "HEAD:main")
+    p, ran = green_run([72])
+    desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
+    check("a proof on a newer main whose stack has the recorded tree runs no nix and posts success from= that main (#2689)",
+          (p.returncode, ran, f"tree {tree[:12]} already proved green on main {m0[:12]}: no check run" in p.stdout,
+           "state=success" in (gh_runs.read_text() if gh_runs.exists() else ""),
+           re.fullmatch(rf"main={m1[:12]} from={m0[:12]} tree={tree[:12]} \d+s hosts=1/1 live=ok:e3b0c442", desc)
+           is not None, bool(pick.PROOF.fullmatch(desc)), p.stdout.splitlines()[-1].endswith(" tree_reused=1"),
+           "merge: git fetch" in p.stdout, "stage-floor: 1" in p.stdout.splitlines()),
+          (0, False, True, True, True, True, True, True, True))
+    p, ran = green_run([73])
+    check("a tree not recorded is proved in full and recorded beside the first (#2689)",
+          (p.returncode, ran, "already proved green" in p.stdout, p.stdout.splitlines()[-1].endswith(" tree_reused=0"),
+           len(green_read() or {}), tree in (green_read() or {})), (0, True, False, True, 2, True))
+    rec = green_read()
+    assert isinstance(rec, dict)
+    rec[tree] = {**rec.get(tree, {}), "main": gheads[72]}
+    green_state.write_text(json.dumps(rec))
+    p, ran = green_run([72])
+    check("a recorded main that is no ancestor of origin/main is proved in full (#2689)",
+          (p.returncode, ran, "proved again: its main is no ancestor of origin/main" in p.stdout,
+           (green_read() or {}).get(tree, {}).get("main")), (0, True, True, m1))
+    for what, body in (("a malformed record", "{not json"),
+                       ("a record whose main is no sha", json.dumps({tree: {"main": "zz", "hosts": [1, 1, []],
+                                                                            "counts": [0, 0]}})),
+                       ("a record whose hosts are no triple", json.dumps({tree: {"main": m1, "hosts": [1, 1],
+                                                                                 "counts": [0, 0]}}))):
+        green_state.write_text(body)
+        p, ran = green_run([72])
+        check(f"{what} is proved in full, never a pass from the record (#2689)",
+              (p.returncode, ran, "already proved green" in p.stdout), (0, True, False))
+    green_state.unlink()
+    green_state.mkdir()
+    p, ran = green_run([72])
+    green_state.rmdir()
+    check("an unreadable record is proved in full and the proof still passes (#2689)",
+          (p.returncode, ran, "already proved green" in p.stdout, "green tree not recorded" in p.stdout),
+          (0, True, False, True))
+    p, _ = green_run([72], keep=False)
+    (tmp / "lint-red").touch()
+    p, ran = green_run([72])
+    check("a push lint that fails on the new main is a miss, proved in full and failed (#2689)",
+          (p.returncode, ran, "proved again: a push lint failed" in p.stdout), (1, True, True))
+    p, ran = green_run([72], keep=False)
+    (tmp / "lint-red").unlink()
+    check("a failed proof records no green tree (#2689)", (p.returncode, green_state.exists()), (1, False))
+    (tmp / "hosts-bad").touch()
+    p, _ = green_run([72], keep=False)
+    (tmp / "hosts-bad").unlink()
+    check("an UNKNOWN proof records no green tree (#2689)",
+          (p.returncode, "verdict: UNKNOWN" in p.stdout, green_state.exists()), (0, True, False))
+    (tmp / "ratchet-slow").touch()
+    p, _ = green_run([72], ("--total", "2"), keep=False)
+    (tmp / "ratchet-slow").unlink()
+    check("a TIMEOUT proof records no green tree (#2689)",
+          ("TIMEOUT total=2s" in (gh_runs.read_text() if gh_runs.exists() else ""), green_state.exists()),
+          (True, False))
+    (tmp / "bin" / "devenv").write_text("#!/bin/sh\ncase \"$*\" in *push-eval*) exit 1;; esac\n")
+    p, _ = green_run([77], ("--batch",), keep=False)
+    check("a part whose member lost its push-eval records no green tree (#2689)",
+          (p.returncode, "push-eval UNKNOWN for #77" in p.stdout, green_state.exists()), (0, True, False))
+    (tmp / "bin" / "devenv").write_text(devenv_before)
+    rbare, rheads = remote(tmp, "green-rev", {**green_base, "f": "0\n"}, {76: {"f": "1\n", "g": "1\n"}})
+    rsrc, rm = tmp / "green-rev-src", git(rbare, "rev-parse", "main")
+    git(rsrc, "checkout", "-q", "--detach", rm)
+    r0 = commit(rsrc, {"f": "1\n"}, "main takes f")
+    git(rsrc, "push", "-q", str(rbare), "HEAD:main")
+    p, _ = green_run([76], keep=False, at=rbare)
+    rtree = re.findall(r"^#76 head=\S+ merge=\S+ tree=([0-9a-f]{40})$", p.stdout, re.M)
+    rkeys = [(t, e.get("main")) for t, e in (green_read() or {}).items()] if isinstance(green_read(), dict) else None
+    commit(rsrc, {"f": "0\n"}, "main reverts f")
+    git(rsrc, "push", "-q", str(rbare), "HEAD:main")
+    p, ran = green_run([76], at=rbare)
+    check("the same tree on a main whose diff names a path the recorded diff does not is proved in full (#2689)",
+          (rkeys == [(t, r0) for t in rtree], p.returncode, ran,
+           "proved again: origin/main's diff names a path the recorded diff does not" in p.stdout,
+           re.findall(r"^#76 head=\S+ merge=\S+ tree=([0-9a-f]{40})$", p.stdout, re.M) == rtree, len(rtree)),
+          (True, 0, True, True, True, 1))
+    (tmp / "bin" / "nix").write_text(nix_before)
+    green_state.unlink(missing_ok=True)
 
     bare, _ = remote(tmp, "nixos-config", {"scripts/lint_ratchet.py": "import sys\nprint('glue', sys.argv[1:])\n"},
                      {31: {"g": "1\n"}})
@@ -435,7 +584,7 @@ with tempfile.TemporaryDirectory() as t:
           {"tree": key, "hosts": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}})
     check("the next proof on the same main tree reuses both, evaluates the tree's hosts only, same verdict (#2681)",
           again(None), (0, [], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"],
-                        "prs=1 batch=0 hosts_evaluated=2 hosts_reused=2 built=0"))
+                        "prs=1 batch=0 hosts_evaluated=2 hosts_reused=2 built=0 tree_reused=0"))
     check("a reused main drvPath still counts a host the tree changes as changed (#2681)",
           again(json.dumps({"tree": key, "hosts": {"a": "/nix/store/old.drv", "b": "/nix/store/b.drv"}}))[:3],
           (0, [], ["hosts: 2/2 toplevel drvPaths evaluated, changed: a"]))
@@ -443,7 +592,7 @@ with tempfile.TemporaryDirectory() as t:
           (again(json.dumps({"tree": "0" * 40, "hosts": {"a": "/nix/store/old.drv", "b": "/nix/store/old.drv"}})),
            json.loads(state.read_text())),
           ((0, ["a", "b"], ["hosts: 2/2 toplevel drvPaths evaluated, changed: none"],
-            "prs=1 batch=0 hosts_evaluated=4 hosts_reused=0 built=0"),
+            "prs=1 batch=0 hosts_evaluated=4 hosts_reused=0 built=0 tree_reused=0"),
            {"tree": key, "hosts": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}}))
     for what, body in (("a corrupt record", "{not json"), ("a record of no object", "[]"),
                        ("a record whose hosts are not drvPaths", json.dumps({"tree": key, "hosts": {"a": 1, "b": "x"}}))):
@@ -1440,7 +1589,7 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--batch",))
     (tmp / "build-broken").unlink()
     last = re.fullmatch(r"prove-pr: rc=1 main=[0-9a-f]{12} seconds=\d+ prs=1 batch=1 hosts_evaluated=\d+ "
-                        r"hosts_reused=\d+ built=(\d+)", p.stdout.splitlines()[-1] if p.stdout else "")
+                        r"hosts_reused=\d+ built=(\d+) tree_reused=0", p.stdout.splitlines()[-1] if p.stdout else "")
     check("a batch proof that builds bar and fails foo counts one built in its last line (#2681)",
           (p.returncode, "checks.x86_64-linux.bar: built" in p.stdout, last and last.group(1)), (1, True, "1"))
     pidfile = tmp / "nix-build-pid"
