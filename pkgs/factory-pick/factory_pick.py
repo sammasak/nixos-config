@@ -40,9 +40,10 @@ triage, implement, review, fix, prove and merge. Delivery is unhealthy, and no i
 factory.prom is unreadable, stale or has a failed source, while Prometheus' up is unread, or while a PR has awaited
 live longer than --live-bound on a host whose --deploy-nodes are all up (a live fail keeps it awaiting); a host that
 is off, or waits on a node that is off, holds nothing. A host whose MemAvailable is under --memory-floor, whose
-memory pressure rate is 0.2 or more, or whose either reading is missing gets no new implement or fix job. A head with no grade of its own whose parents, read by API, are a head graded 9 or
-more and a commit on main is proved first and then credited with that grade when its newest `Grade survives: <graded>
--> <head>` comment (prove-pr.py's, after a clean merge of main) names both (rule 2, #2396). A slot whose guest has the
+memory pressure rate is 0.2 or more, or whose either reading is missing gets no new implement or fix job. A head
+with no grade of its own whose parents, read by API, are a head graded 9 or more and a commit on main is proved first
+and then credited with that grade when its newest `Grade survives: <graded> -> <head>` comment (prove-pr.py's, after a
+clean merge of main) names both (rule 2, #2396). A slot whose guest has the
 heavy-work lock open (worker_heavy_lock_open above 0: it waits for the lock or holds it) is busy like one with a pane,
 so it is not reset under its build (#2073). A slot whose kinds hold light-review, too small for a host evaluation
 (asus, #2624), takes a review alone, of a skills PR or of a nixos-config PR whose files, read for it each tick, are
@@ -1424,7 +1425,7 @@ def main() -> int:
     except Failed as e:
         log(str(e))
         free_mem, pressure = {}, {}
-    short = set()
+    short: set[str] = set()
     for h in sorted({s["host"] for s in slots if LIMITED & set(s["kinds"])}):
         mem, psi = free_mem.get(h), pressure.get(h)
         if mem is None or psi is None or mem < a.memory_floor * 2**30 or psi >= 0.2:
