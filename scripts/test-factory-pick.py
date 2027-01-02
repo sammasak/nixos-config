@@ -440,10 +440,10 @@ def check_modes(tmp):
         check(r.rc != 0 and not r.calls, f"--repo {args[1:] or 'missing'} is refused before any call ({r.rc})")
     gh = lambda r: sum(c[0] == "gh" for c in r.calls)
     r = run(tmp, world, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 0 and gh(r) > 1 and r.err.splitlines()[-1] == f"factory-pick: {gh(r)} gh calls this pass",
+    check(r.rc == 0 and gh(r) > 1 and r.err.splitlines()[-1] == f"factory-pick: {gh(r)} gh calls this pass, 1 comment reads",
           f"a pass ends with one line naming the gh calls it made ({r.rc}, {gh(r)} calls, {r.err[-300:]})")
     r = run(tmp, {**world, "fail": {"gh": ["issues?state=open"]}}, slots=[slot("dev1")], args=APPLY)
-    check(r.rc == 1 and gh(r) > 0 and r.err.splitlines()[-1].endswith(f"pass stopped after {gh(r)} gh calls"),
+    check(r.rc == 1 and gh(r) > 0 and r.err.splitlines()[-1].endswith(f"pass stopped after {gh(r)} gh calls, 0 comment reads"),
           f"a pass stopped on a failed read names the gh calls it made, the failed one included "
           f"({r.rc}, {gh(r)} calls, {r.err[-300:]})")
 
@@ -3363,6 +3363,88 @@ def check_records(tmp):
           f"a dry run records nothing ({r.rc}, {r.err[-300:]})")
 
 
+def keyed(r, at="2026-12-22T10:00:00Z", n=0):
+    return {**r, "updated_at": at, "comments": n}
+
+
+def reads(r):
+    m = re.search(r" gh calls this pass, (\d+) comment reads$", r.err.splitlines()[-1] if r.err else "")
+    return int(m.group(1)) if m else None
+
+
+def check_comments_cache(tmp):
+    d, cache = tmp, tmp / "comments.json"
+    cache.unlink(missing_ok=True)
+    base = {"issues": {"o/r": [keyed(issue(20, 1, "agent:pool-ready")), keyed(issue(22, 1), n=1)]},
+            "pulls": {"o/r": [keyed(pull(21, 2, body="Closes #22"))]},
+            "comments": {"o/r#22": [comment(3, "Triaged")]}, "herdr": {"acer-swift": herdr(pi1="w1:p2")}}
+    none = run(d, base, slots=[slot("dev1"), slot("pi1")])
+    first = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    second = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    check(first.rc == second.rc == 0 and reads(first) == 3 and reads(second) == 0 and first.plan == second.plan
+          and first.plan and none.plan == first.plan and len(none.comment_reads()) == 3,
+          f"a second pass over an unchanged world reads no comments and plans the same ({reads(first)}, "
+          f"{reads(second)}, {first.plan}, {second.plan}, {second.err[-300:]})")
+    check(sorted(json.loads(cache.read_text())) == ["o/r#20", "o/r#21", "o/r#22"] and not list(d.glob("*.tmp")),
+          f"the cache holds each listed item and no .tmp is left ({cache.read_text()[:300]})")
+    moved = {**base, "pulls": {"o/r": [keyed(pull(21, 2, body="Closes #22"), at="2026-12-22T11:00:00Z", n=1)]},
+             "comments": {**base["comments"], "o/r#21": [claim(1, "pi1", "review")]}}
+    r = run(d, moved, slots=[slot("dev1"), slot("pi1")])
+    check(r.rc == 0 and len(r.comment_reads()) == 1 and r.comment_reads()[0][-1].startswith("repos/o/r/issues/21/")
+          and r.claims() == [("acer-swift-dev1", "o/r#22", "triage")]
+          and first.claims() == [("acer-swift-dev1", "o/r#21", "review")],
+          f"an item with a newer updated_at is read again and its new claim counts ({r.comment_reads()}, {r.claims()})")
+    counted = {**base, "issues": {"o/r": [keyed(issue(20, 1, "agent:pool-ready")), keyed(issue(22, 1), n=0)]},
+               "comments": {}}
+    r = run(d, counted, slots=[slot("dev1"), slot("pi1")])
+    check(r.rc == 0 and len(r.comment_reads()) == 1 and r.comment_reads()[0][-1].startswith("repos/o/r/issues/22/"),
+          f"an item with the same updated_at and another comments count is read again ({r.comment_reads()})")
+    bare = {**base, "issues": {"o/r": [issue(20, 1, "agent:pool-ready"), keyed(issue(22, 1), n=1)]}}
+    for _ in range(2):
+        r = run(d, bare, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+        check(r.rc == 0 and reads(r) == 1,
+              f"an item without updated_at is read on every pass ({reads(r)}, {r.err[-300:]})")
+    for what, text in [("garbage", "garbage"), ("the wrong shape", json.dumps({"o/r#20": [["x", 0], [[1, "b"]]]})),
+                       ("over the size cap", json.dumps({"o/r#20": [["2026-12-22T10:00:00Z", 0], []],
+                                                         "pad": [["", 0], [[1, " " * (16 << 20), NOW]]]}))]:
+        cache.write_text(text)
+        r = run(d, base, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+        check(r.rc == first.rc and r.plan == first.plan and reads(r) == 3 and "every comment is read" in r.err
+              and sorted(json.loads(cache.read_text())) == ["o/r#20", "o/r#21", "o/r#22"],
+              f"a cache file holding {what} reads every item, plans the same and is rewritten as valid JSON "
+              f"({reads(r)}, {r.err[-300:]})")
+    gone = {**base, "issues": {"o/r": [keyed(issue(22, 1), n=1)]}}
+    r = run(d, gone, slots=[slot("dev1"), slot("pi1")], args=APPLY)
+    check(r.rc == 0 and reads(r) == 0 and sorted(json.loads(cache.read_text())) == ["o/r#21", "o/r#22"]
+          and not list(d.glob("*.tmp")), f"an item no longer listed leaves the cache ({cache.read_text()[:300]})")
+    cache.unlink()
+    both = ("--repo", "o/r", "--repo", "o/s", "--apply")
+    pair = {"issues": {"o/r": [keyed(issue(40, 1))], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, pair, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 2 and sorted(json.loads(cache.read_text())) == ["o/r#40", "o/s#41"],
+          f"an --apply pass over two repos caches both ({reads(r)}, {cache.read_text()[:300]})")
+    later = {"issues": {"o/r": [keyed(issue(40, 1), at="2026-12-22T11:00:00Z")], "o/s": [keyed(issue(41, 1))]}}
+    r = run(d, {**later, "fail": {"gh": ["repos/o/s/issues?state=open"]}}, slots=[slot("dev1")], args=both)
+    kept = json.loads(cache.read_text())
+    check(r.rc == 0 and reads(r) == 1 and sorted(kept) == ["o/r#40", "o/s#41"]
+          and kept["o/r#40"][0] == ["2026-12-22T11:00:00Z", 0],
+          f"a repo whose read failed keeps its cached entries and the other repo is rewritten ({reads(r)}, {kept})")
+    r = run(d, later, slots=[slot("dev1")], args=both)
+    check(r.rc == 0 and reads(r) == 0, f"the kept entries of a repo serve its next pass ({reads(r)}, {r.err[-300:]})")
+    cache.unlink()
+    r = run(d, base, slots=[slot("dev1"), slot("pi1")], args=("--repo", "o/r", "--dry-run"))
+    check(r.rc == 0 and reads(r) == 3 and not cache.exists(), f"a dry run writes no cache ({r.err[-300:]})")
+    done = [claim(5, "dev1", "implement"), comment(6, "Done: acer-swift-dev1\nNext: review")]
+    closed = {"issues": {"o/r": [keyed(issue(20, 1, state="closed"), n=2), keyed(issue(30, 2))]},
+              "comments": {"o/r#20": done}, "work": {"acer-swift/dev1": 2}}
+    one = run(d, closed, slots=[slot("dev1")], args=APPLY)
+    two = run(d, closed, slots=[slot("dev1")], args=APPLY)
+    check(one.rc == two.rc == 0 and reads(one) == 3 and reads(two) == 0 and one.units() == two.units() == FREE
+          and "o/r#20" in json.loads(cache.read_text()),
+          f"a closed item with an unchanged key is not read again by read_ended ({reads(one)}, {reads(two)}, "
+          f"{two.units()}, {two.err[-300:]})")
+
+
 def check_unit(tmp, path, github_hosts):
     argv = shlex.split(pathlib.Path(path).read_text())
     check("--apply" in argv and "--dry-run" not in argv, f"lenovo's ExecStart passes --apply and no --dry-run ({argv})")
@@ -3491,7 +3573,7 @@ def main():
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
                      check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
-                     check_transitions, check_unmatched, check_records, check_light_review):
+                     check_transitions, check_unmatched, check_records, check_light_review, check_comments_cache):
             test(tmp)
         if a.unit:
             check_unit(tmp, a.unit, a.github_hosts.split(","))
