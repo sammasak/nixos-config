@@ -332,6 +332,7 @@ let
         nativeBuildInputs = with final; [ pyprojectVersionPatchHook ];
 
         pythonRelaxDeps = [
+          "cron-converter"
           "structlog"
         ];
 

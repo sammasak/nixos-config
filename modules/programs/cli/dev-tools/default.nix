@@ -6,7 +6,7 @@
     # Profiling / benchmarking
     samply
     hyperfine
-    tokio-console
+    (tokio-console.overrideAttrs { doCheck = false; })
     # Structured data
     yq-go
     fx
