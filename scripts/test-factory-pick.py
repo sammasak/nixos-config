@@ -3378,14 +3378,15 @@ def check_unit(tmp, path, github_hosts):
     night = {"days": [1, 2, 3, 4, 5, 6, 7], "wake": "21:00", "off": "08:30"}
     weekend = {"days": [6, 7], "wake": "11:00", "off": "21:00"}
     want = [{**slot(d, ["light-review"] if h == "asus-b460m" else ["implement", "review", "fix"], host=h), "window": w}
-            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", [win], ("dev1",)),
+            for h, w, ds in (("acer-swift", None, ("dev1", "dev2")), ("asus-b460m", [win, weekend], ("dev1",)),
                              ("lenovo-21CB001PMX", night, ("dev1", "dev2")),
                              ("msi-ms7758", [win, weekend], ("dev1", "dev2"))) for d in ds]
     key = lambda s: (s["host"], s["slot"])
     check(sorted(slots, key=key) == want,
           f"the unit's slots are dev1 and dev2 on acer around the clock, on msi inside its power window (weekdays, and "
           f"Saturday and Sunday from 11:00) and on lenovo "
-          f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window, light-review "
+          f"in the fleet's night, implement, review and fix, and asus's dev1 alone inside its window (weekdays, and "
+          f"Saturday and Sunday from 11:00), light-review "
           f"alone (#2624), no Pi slot ({slots})")
     check(argv[argv.index("--prometheus") + 1].startswith("http://"), f"the unit passes --prometheus ({argv})")
     argv[argv.index("--prometheus") + 1] = PROM

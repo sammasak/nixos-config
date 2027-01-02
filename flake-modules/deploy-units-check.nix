@@ -73,7 +73,7 @@ let
     {
       homelab.deployUnits.hosts.asus-b460m.calendar = lib.mkForce [
         "Mon-Fri 09..16:50"
-        "Sat,Sun 12..16:10"
+        "Sat,Sun 09..16:10"
       ];
     }
   ];
@@ -366,7 +366,7 @@ in
               && acer.onFailure == [ "deploy-acer-swift-failed.service" ]
             );
           assert expect
-            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on weekdays with each last run 4 h before power-off (#1926), msi also Saturday and Sunday from 12:10, after its 11:00 wake (#2676)"
+            "lenovo's acer and its own deploy every 15 min by day, from 09:00, after the fleet night ends at 08:30, the last at 19:45 and 19:52 so a slow run ends before the 21:00 quiet (#1876, #2320), black-pi every 15 min every day to 19:47, msi and asus every 15 min on weekdays with each last run 4 h before power-off (#1926), msi and asus also Saturday and Sunday from 12:10 and 12:05, after their 11:00 wake (#2676)"
             (
               lenovo.config.systemd.timers.deploy-acer-swift.timerConfig == {
                 OnCalendar = "*-*-* 09..19:00/15";
@@ -384,7 +384,11 @@ in
                   "Mon-Fri 09..16:10/15"
                   "Sat,Sun 12..16:10/15"
                 ]
-              && lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "Mon-Fri 09..16:05/15"
+              &&
+                lenovo.config.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == [
+                  "Mon-Fri 09..16:05/15"
+                  "Sat,Sun 12..16:05/15"
+                ]
             );
           assert expect
             "every deploy's failure pager pages once per failure streak: deploy-due --first-failure as its ExecCondition (#1876)"
@@ -519,7 +523,11 @@ in
                 "Sat,Sun 12..16:10/15"
               ]
               && real.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 09..16:02/15"
-              && asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == "*-*-* 09..16:05/15"
+              &&
+                asusOnDuty.systemd.timers.deploy-asus-b460m.timerConfig.OnCalendar == [
+                  "*-*-* 09..16:05/15"
+                  "*-*-* 12..16:05/15"
+                ]
               && justOpen.systemd.timers.deploy-black-pi.timerConfig.OnCalendar == "Mon-Fri 08:41"
               &&
                 (onDutyAt "Mon-Fri 08:41" [ ]).systemd.timers.deploy-black-pi.timerConfig.OnCalendar
@@ -586,8 +594,8 @@ in
               failing weekendEarly
             )
           );
-          assert expect "seeded: asus at Sat,Sun 12..16:10, with no weekend wake, passes" (
-            caught "asus-b460m at Mon-Fri 09..16:50, Sat,Sun 12..16:10 is not inside the window of asus-b460m" (
+          assert expect "seeded: asus at Sat,Sun 09..16:10, before its 11:00 weekend wake, passes" (
+            caught "asus-b460m at Mon-Fri 09..16:50, Sat,Sun 09..16:10 is not inside the window of asus-b460m" (
               failing asusWeekend
             )
           );

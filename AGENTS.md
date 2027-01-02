@@ -11,7 +11,7 @@ NixOS + Home Manager for the homelab, one flake built with flake-parts. `flake.n
 never `specialArgs`. Layout and the profile fields: `docs/architecture.md`.
 
 Hosts (flake attributes): `lenovo` (hostname lenovo-21CB001PMX, the control plane and deployer), `acer-swift` (the
-general worker, runs the checks), `msi-ms7758` and `asus-b460m` (only in their Mon-Fri ~08:30-21:00 power window, never
+general worker, runs the checks), `msi-ms7758` and `asus-b460m` (only in their power window, Mon-Fri ~08:30-21:00 and Sat-Sun 11:00-21:00, never
 woken), `black-pi` (aarch64).
 
 ## Writing Nix

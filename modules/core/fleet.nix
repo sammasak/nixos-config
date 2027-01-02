@@ -115,7 +115,10 @@ let
       power = {
         mac = "f0:2f:74:32:6b:7f";
         interface = "eno1";
-        wake = "Mon-Fri ${night.end}";
+        wake = [
+          "Mon-Fri ${night.end}"
+          "Sat,Sun 11:00"
+        ];
         off = "*-*-* ${night.start}";
         manualOff = true;
       };

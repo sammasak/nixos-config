@@ -112,19 +112,18 @@ night_start = P["night"]["start"] + ":00"
 weekend = [("2026-11-21", night_start), ("2026-11-22", night_start)]
 weekdays = [("2026-11-23", night_start), ("2026-11-24", night_start)]
 check(next_occurrences(windowed["asus-b460m"]["off"]) == weekend,
-      "a manual ASUS weekend wake still shuts down Saturday and Sunday nights")
+      "ASUS powers off at 21:00 on Saturday and Sunday too")
 check(next_occurrences("Mon-Fri " + P["night"]["start"]) == weekdays,
       "seeded: weekday-only shutdown misses both weekend nights")
 check(next_occurrences(windowed["msi-ms7758"]["off"]) == weekend,
       "MSI powers off at 21:00 on Saturday and Sunday too")
 wake_time = P["night"]["end"] + ":00"
-check(next_occurrences(windowed["asus-b460m"]["wake"]) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)],
-      "asus still has no automatic weekend wake")
-msi_wake, msi_weekend = windowed["msi-ms7758"]["wake"]
-check(next_occurrences(msi_wake) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)]
-      and next_occurrences(msi_weekend, 3) == [("2026-11-21", "11:00:00"), ("2026-11-22", "11:00:00"),
-                                               ("2026-11-28", "11:00:00")],
-      f"msi wakes Mon-Fri at the night's end and Saturday and Sunday at 11:00 ({windowed['msi-ms7758']['wake']})")
+for host in ("msi-ms7758", "asus-b460m"):
+    weekday_wake, weekend_wake = windowed[host]["wake"]
+    check(next_occurrences(weekday_wake) == [("2026-11-23", wake_time), ("2026-11-24", wake_time)]
+          and next_occurrences(weekend_wake, 3) == [("2026-11-21", "11:00:00"), ("2026-11-22", "11:00:00"),
+                                                    ("2026-11-28", "11:00:00")],
+          f"{host} wakes Mon-Fri at the night's end and Saturday and Sunday at 11:00 ({windowed[host]['wake']})")
 
 slots = P["storeSlots"]
 for name, window in windowed.items():

@@ -27,13 +27,6 @@ let
       "2026-12-20 10:00:00"
     ];
   };
-  weekdays = {
-    open = [ ];
-    shut = [
-      "2026-12-19 12:00:00"
-      "2026-12-20 10:00:00"
-    ];
-  };
 in
 {
   perSystem =
@@ -229,12 +222,12 @@ in
             ${cases "acer-swift" weekend}
             ${dutyCases "lenovo"}
             ${dutyCases "acer-swift"}
-            ${cases "msi-ms7758" weekdays}
+            ${cases "msi-ms7758" weekend}
             ${dutyCases "msi-ms7758"}
           done
           kill %1
           [ $failed = 0 ] || exit 1
-          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 08:30-20:59, and to msi Sat and Sun 11:00-20:59 (first at 11:10), only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and, to asus, at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
+          echo "PASS (UTC, Europe/Stockholm), lenovo and acer to msi (2 jobs, aarch64 too), msi to asus (1 job, x86_64 only, inside asus's heavy lane): open Mon-Fri 08:30-20:59 and Sat and Sun 11:00-20:59 (first at 11:10), only while the builder answers on its ssh port (probed after the time condition), first opened after the builder's wake, shut at 21:00, before 08:30 and before 11:00 at weekends, by timer or manual start; the close timer fires every day, so a window opened on a weekend shuts within a day (#2316); timers not Persistent; the close unit stops the window and conflicts with nothing, so it cannot end failed. With the builder on duty (alwaysOnUntilOwnerSays): open at every one of those times while it answers, re-opened within the hour, no close unit or timer"
           touch $out
         '';
       };
