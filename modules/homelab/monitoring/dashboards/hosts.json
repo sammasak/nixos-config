@@ -186,6 +186,7 @@
       "id": 5,
       "type": "gauge",
       "title": "Memory used",
+      "alertLimits": ["NodeMemoryHighUtilization"],
       "gridPos": {
         "h": 4,
         "w": 3,
@@ -234,6 +235,7 @@
       "id": 6,
       "type": "gauge",
       "title": "Root filesystem used",
+      "alertLimits": [{ "limit": "NodeFilesystemSpaceFillingUp", "from": 100 }, { "limit": "NodeFilesystemAlmostOutOfSpace", "from": 100 }],
       "gridPos": {
         "h": 4,
         "w": 3,
@@ -282,6 +284,7 @@
       "id": 7,
       "type": "stat",
       "title": "Hottest sensor",
+      "alertLimits": ["NodeTemperatureHigh", "NodeHwmonTemperatureHigh", "NodeCoreTemperatureNearTrip"],
       "gridPos": {
         "h": 4,
         "w": 3,
@@ -399,6 +402,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "CPU and memory",
+      "alertLimits": ["NodeMemoryHighUtilization"],
       "gridPos": {
         "h": 7,
         "w": 8,

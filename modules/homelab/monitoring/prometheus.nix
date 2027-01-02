@@ -60,7 +60,7 @@ let
     let
       files = builtins.readDir dir;
     in
-    lib.mapAttrsToList (f: _: dir + "/${f}") (
+    lib.mapAttrsToList (f: _: (import ./rules/limits { inherit lib; }).file (dir + "/${f}")) (
       lib.filterAttrs (
         f: type:
         type == "regular" && lib.hasSuffix ".yaml" f && !(files ? "${lib.removeSuffix ".yaml" f}.nix")

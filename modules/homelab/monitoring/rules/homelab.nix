@@ -104,7 +104,7 @@ let
       ];
   expr = lib.concatMapStringsSep "\n" (l: "          " + l) lines;
   placeholder = "          @PLANNED_OFF_EXPR@";
-  src = builtins.readFile ./homelab.yaml;
+  src = (import ./limits { inherit lib; }).render (builtins.readFile ./homelab.yaml);
 in
 assert lib.assertMsg (lib.length windows <= 1)
   "rules/homelab.nix: the windowed hosts ${toString names} do not share one window; planned_off renders one";

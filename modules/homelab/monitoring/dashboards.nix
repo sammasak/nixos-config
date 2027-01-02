@@ -38,8 +38,12 @@ let
   marksNoData = lib.any (
     m: m.type or null == "special" && lib.hasPrefix "null" (m.options.match or "")
   );
+  inherit (import ./rules/limits { inherit lib; }) panel;
   greyWhenEmpty =
-    p:
+    q:
+    let
+      p = panel q;
+    in
     p
     // lib.optionalAttrs (p ? panels) { panels = map greyWhenEmpty p.panels; }
     //

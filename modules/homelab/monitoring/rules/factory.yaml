@@ -180,7 +180,7 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state={{ $labels.state }}&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo for why the picker skipped the item, then start a worker on the free slot."
       - alert: FactoryReviewUnclaimed
-        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > 20 * 60
+        expr: factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="review"} > @limit.FactoryReviewUnclaimed.warning@
         for: 5m
         labels:
           severity: warning
@@ -194,7 +194,7 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-work-item?var-state=review&var-repo={{ $labels.repo }}"
           next_action: "Coordinator: start a reviewer subagent that did not write the diff on the PR's head, until the picker takes review before implement and fix."
       - alert: FactoryHeavyLockWait
-        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > 20 * 60
+        expr: max by (job, instance, node) (worker_heavy_lock_wait_seconds{job="node-exporter"}) > @limit.FactoryHeavyLockWait.warning@
         for: 5m
         labels:
           severity: warning

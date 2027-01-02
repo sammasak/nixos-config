@@ -25,7 +25,7 @@ let
         (lib.concatMapStringsSep "|" (s: lib.elemAt s 1) limited)
         (lib.concatMapStringsSep ", " (s: "${lib.elemAt s 1} ${toString (limit s)} min") limited)
       ]
-      (builtins.readFile ./factory.yaml);
+      ((import ./limits { inherit lib; }).render (builtins.readFile ./factory.yaml));
 in
 assert lib.assertMsg (limited != [ ])
   "rules/factory.nix: pkgs/factory-machine/table.json has no work-item state with a limit that the exporter ages";
