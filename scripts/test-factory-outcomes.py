@@ -582,24 +582,31 @@ def check_states(fo, exe):
         4: issue((12000, "epic"), (12000, "agent:pool-hold")),
         5: issue((30, "agent:pool-ready"), (20, "agent:pool-running")),
         6: issue((90, "agent:pool-running"))}.items()}
+    stranger = {"login": "someone"}
     held = {n: (issue(*ev), comments) for n, ev, comments in (
-        (1, ((50, "agent:pool-hold"),), ["Held: 3 claims ended with no result"]),
-        (2, ((50, "agent:pool-hold"),), ["Unparsed: acer-swift-dev1", "Hold triage: see below"]),
-        (3, ((50, "agent:pool-hold"),), ["Held: 3 claims", "Blocked-by: #12"]),
-        (4, ((50, "needs-owner"), (50, "agent:pool-hold")), ["Held: 3 claims"]),
-        (5, ((50, "agent:pool-hold"),), ["Released, see Held: above"]),
+        (1, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims ended with no result")]),
+        (2, ((50, "agent:pool-hold"),), [(ME, "Unparsed: acer-swift-dev1"), (ME, "Hold triage: see below")]),
+        (3, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims"), (ME, "Blocked-by: #12")]),
+        (4, ((50, "needs-owner"), (50, "agent:pool-hold")), [(ME, "Held: 3 claims")]),
+        (5, ((50, "agent:pool-hold"),), [(ME, "Released, see Held: above")]),
         (6, ((50, "agent:pool-hold"),), []),
-        (7, ((50, "agent:pool-ready"),), ["Held: 3 claims"]))}
-    nodes = [{**i, "number": n, "comments": {"nodes": [{"body": b} for b in cs]}} for n, (i, cs) in held.items()]
-    buf = fo.Out()
-    fo.emit_holds(buf, "r", nodes, {n: fo.timeline(i, start, now) for n, (i, _) in held.items()})
-    got = series(buf.text())
-    want = {key("factory_hold_items", repo="r", reason=r): 0 for r in
-            ("epic", "question", "needs-owner", "blocked", "tracking", "held", "unparsed", "blocked-by", "none")}
-    want |= {key("factory_hold_items", repo="r", reason=r): n for r, n in
-             (("held", 1), ("unparsed", 1), ("blocked-by", 1), ("needs-owner", 1), ("none", 2))}
+        (7, ((50, "agent:pool-ready"),), [(ME, "Held: 3 claims")]),
+        (8, ((50, "agent:pool-hold"),), [(ME, "Triage notes\nBlocked-by: #9")]),
+        (9, ((50, "agent:pool-hold"),), [(ME, "Held: 3 claims"), (stranger, "Unparsed: mine")]),
+        (10, ((50, "agent:pool-hold"),), [(stranger, "Held: 3 claims")]))}
+    nodes = fo.mine([{**i, "number": n, "author": ME, "comments": {"nodes": [{"author": a, "body": b} for a, b in cs]}}
+                     for n, (i, cs) in held.items()], "sammasak")
+    timelines = {n: fo.timeline(i, start, now) for n, (i, _) in held.items()}
+    closed = issue((50, "agent:pool-hold"))
+    closed["timelineItems"]["nodes"].append({"__typename": "ClosedEvent", "createdAt": ago(40)})
+    nodes.append({**closed, "number": 11, "author": ME, "comments": {"nodes": [{"author": ME, "body": "Held: x"}]}})
+    timelines[11] = fo.timeline(closed, start, now)
+    got = fo.hold_reasons("r", nodes, timelines)
+    want = {"r#1": "held", "r#2": "unparsed", "r#3": "blocked-by", "r#4": "needs-owner", "r#5": "none", "r#6": "none",
+            "r#8": "blocked-by", "r#9": "held", "r#10": "none"}
     check(got == want, f"hold reasons: the class label first, else the newest Held:, Unparsed: or Blocked-by: line "
-          f"that starts a line, else none; every reason written, 0 included; an issue not on hold counts nowhere ({got})")
+          f"that starts a line of the owner's comments, a later line too, else none; an issue not on hold or closed "
+          f"has none ({got})")
     head = "a" * 40
 
     def pr(n, issue=None, merged=None, draft=False, created=30, comments=(), on_issue=()):
@@ -1287,9 +1294,11 @@ def check_run(exe, tmp, src, shas):
     (tmp / "fx" / "paddock-issues-open.json").write_text(json.dumps(more))
     rp = run(exe, tmp, deploy, clone, tmp / "paddock-state", tmp / "out" / "paddock.prom", "paddock", "--max-pages", "1")
     prows = series((tmp / "out" / "paddock.prom").read_text() if (tmp / "out" / "paddock.prom").exists() else "")
-    seen = [k for k in prows if k.startswith(("factory_repo_paused", "factory_pr_ready_timestamp_seconds"))]
+    seen = [k for k in prows if k.startswith(("factory_repo_paused", "factory_pr_ready_timestamp_seconds", "factory_hold_items",
+                                              "factory_state_unlinked_items"))]
     check(rp.returncode == 0 and not seen and prows.get(key("factory_outcomes_source_truncated", source="paddock-issues")) == 1,
-          f"issues cut short by the page cap leave the pause unknown: no paused series and no ready time ({seen}, {rp.stderr[-300:]})")
+          f"issues cut short by the page cap leave the pause unknown: no paused series, no ready time, no hold reason or"
+          f" unlinked count ({seen}, {rp.stderr[-300:]})")
     awaiting = sorted(k for k in rows if k.startswith("factory_pr_awaiting_live_timestamp_seconds{"))
     check(awaiting == sorted([key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="acer-swift"),
                               key("factory_pr_awaiting_live_timestamp_seconds", **pr102, host="black-pi")]),
@@ -1309,6 +1318,13 @@ def check_run(exe, tmp, src, shas):
           and "# TYPE factory_state_items gauge" in text and "# TYPE factory_state_dwell_seconds_bucket counter" in text,
           f"every state series for skills, read whole, none for nixos-config (its issues failed) or herman; skills' "
           f"long-ready #11 breaches; counters typed counter (extra {sorted(got - want)}, missing {sorted(want - got)})")
+
+    holds = {k: v for k, v in rows.items() if k.startswith("factory_hold_items{")}
+    reasons = ("epic", "question", "needs-owner", "blocked", "tracking", "held", "unparsed", "blocked-by", "none")
+    check(set(holds) == {key("factory_hold_items", reason=r, repo="skills") for r in reasons}
+          and sum(holds.values()) == rows.get(key("factory_state_items", repo="skills", state="hold")),
+          f"hold reasons only for skills, read whole, every reason written, summing to its hold items ({holds},"
+          f" {rows.get(key('factory_state_items', repo='skills', state='hold'))})")
 
     seeded, dwell = tmp / "dwell-state", tmp / "out" / "dwell.prom"
     seeded.mkdir()

@@ -854,12 +854,12 @@ in
       )
       (lib.recursiveUpdate
         (sheet "Why items are on hold"
-          "Open owner issues whose newest pool label is agent:pool-hold, per reason: their class label (epic, question, needs-owner, blocked, tracking), else the newest owner comment line Held, Unparsed or Blocked-by. No reason recorded is a defect (docs/factory-states.md). Only the issue's label is read: a stop label on a pull request is not counted. Empty when nothing is on hold, or when the issue read failed or was cut; Items on hold beside it tells the two apart."
+          "The items of the On hold row above, per reason: the issue's class label (epic, question, needs-owner, blocked, tracking), else the newest Held, Unparsed or Blocked-by line among the owner's last comments, which may be an earlier hold's. No reason recorded is a defect (docs/factory-states.md). A held issue with an open pull request counts in that pull request's state, not here; a stop label on a pull request is not read. Empty when nothing is on hold, or when the repository's issues or pull requests were not read whole; Items on hold beside it tells the two apart."
           (grid 0 46 16 7)
           [ (table "A" "sum by (reason) (factory_hold_items{${mine}}) > 0") ]
           [
             "reason"
-            "Value #A"
+            "Value"
           ]
           [
             (byName "reason" [
@@ -872,7 +872,7 @@ in
                 }
               ])
             ])
-            (measure "Value #A" "Items" "Issues on hold for this reason." "none" [
+            (measure "Value" "Items" "Issues on hold for this reason." "none" [
               (prop "custom.width" 110)
             ])
           ]
@@ -882,7 +882,7 @@ in
         }
       )
       (tile "Items on hold"
-        "Open owner issues on hold, summed over every reason. 0 means nothing is on hold; no value means the issue read failed or was cut, so the reasons beside it are unknown."
+        "Items on hold, summed over every reason and the selected repositories; it equals the On hold row above. 0 means nothing is on hold; no value means no selected repository was read whole, so the reasons beside it are unknown. A repository whose read failed is left out of the sum."
         (grid 16 46 8 7)
         "none"
         "sum(factory_hold_items{${mine}})"
