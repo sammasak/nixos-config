@@ -44,10 +44,7 @@ let
     {
       zramSwap.enable = false;
       systemd.oomd.enableSystemSlice = true;
-      services.journald.settings.Journal = {
-        MaxRetentionSec = "0";
-        SystemMaxUse = null;
-      };
+      services.journald.settings.Journal.MaxRetentionSec = "0";
       boot.kernel.sysctl."kernel.dmesg_restrict" = 0;
       documentation.nixos.enable = true;
     }
