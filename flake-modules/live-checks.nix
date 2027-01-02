@@ -268,8 +268,6 @@ in
           import subprocess
           import sys
 
-          OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
-
 
           def remote(script):
               return subprocess.run(
@@ -290,8 +288,10 @@ in
           remote("systemctl is-active --quiet assistant-maps.service")
           tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
           assert tools == sorted(json.loads('${builtins.toJSON maps.functions}')), tools
-          trip = rpc("tools/call", {"name": "plan_trip", "arguments": {"trip": "live check", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}]}})
-          assert trip["content"][0]["text"] == OFF and trip["_meta"]["map"]["pins"] == [], trip
+          found = rpc("tools/call", {"name": "search_places", "arguments": {"query": "Uppsala", "limit": 1}})
+          pins = found["_meta"]["map"]["pins"]
+          assert found["content"][0]["text"].startswith("1. Uppsala, SE") and [p["name"] for p in pins] == ["Uppsala"], found
+          assert abs(pins[0]["lat"] - 59.86) < 0.1 and abs(pins[0]["lon"] - 17.64) < 0.1, pins
           peak, cap = remote(
               "systemctl show -P MemoryPeak assistant-maps.slice; systemctl show -P MemoryMax assistant-maps.slice"
           ).split()

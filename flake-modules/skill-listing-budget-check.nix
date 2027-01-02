@@ -7,7 +7,7 @@
 let
   budget = 7287;
   instructionCeilings = {
-    "CLAUDE.md" = 21964;
+    "CLAUDE.md" = 19147;
     "AGENTS.md" = 2604;
   };
   instructionFiles = lib.attrNames instructionCeilings;
@@ -26,6 +26,30 @@ let
       )
     )
   ) instructionFiles;
+  recipes = lib.concatMap (
+    l:
+    let
+      m = builtins.match "([a-z][a-z0-9-]*)[^:]*:([^=].*)?" l;
+    in
+    lib.optional (m != null) (lib.head m)
+  ) (lib.splitString "\n" (builtins.readFile ../Justfile));
+  recipeRefs =
+    file:
+    map
+      (m: {
+        inherit file;
+        name = if lib.elemAt m 1 != null then lib.elemAt m 1 else lib.elemAt m 2;
+      })
+      (
+        lib.filter lib.isList (
+          builtins.split "(`just ([a-z][a-z0-9-]*)|\njust ([a-z][a-z0-9-]*)( +[A-Z<[]|\n))" (
+            builtins.readFile file
+          )
+        )
+      );
+  unknownRecipes = lib.filter (r: !lib.elem r.name recipes) (
+    recipeRefs ../CLAUDE.md ++ recipeRefs ../AGENTS.md
+  );
   slotHosts = [
     "msi-ms7758"
     "acer-swift"
@@ -90,6 +114,9 @@ let
     ++
       lib.optional (total > budget)
         "the skills input's descriptions sum to ${toString total} characters, above the budget of ${toString budget}: ${builtins.toJSON lengths}"
+    ++ map (
+      r: "${baseNameOf r.file} names `just ${r.name}`, which is no Justfile recipe of ${toString recipes}"
+    ) unknownRecipes
     ++ lib.optional (
       slots == [ ]
     ) "no slot guest on ${toString slotHosts} to read the enabled plugins of"
@@ -113,7 +140,7 @@ in
       checks = lib.optionalAttrs (system == "x86_64-linux") {
         skill-listing-budget = pkgs.runCommand "skill-listing-budget" { } (
           if failures == [ ] then
-            "echo ${lib.escapeShellArg "${toString (lib.length skills)} skill descriptions sum to ${toString total} of ${toString budget} characters; slots ${toString (map (s: s.name) slots)} enable ${toString guestPlugins} alone; instruction files ${builtins.toJSON instructionBytes} bytes of ceilings ${builtins.toJSON instructionCeilings}, one byte over fails"} > $out"
+            "echo ${lib.escapeShellArg "${toString (lib.length skills)} skill descriptions sum to ${toString total} of ${toString budget} characters; slots ${toString (map (s: s.name) slots)} enable ${toString guestPlugins} alone; instruction files ${builtins.toJSON instructionBytes} bytes of ceilings ${builtins.toJSON instructionCeilings}, one byte over fails; CLAUDE.md's and AGENTS.md's just commands name recipes"} > $out"
           else
             ''
               echo ${lib.escapeShellArg (lib.concatStringsSep "\n" failures)} >&2

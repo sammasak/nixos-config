@@ -67,7 +67,7 @@ and [docs/flake-wiring.md](docs/flake-wiring.md).
 
 Everything goes through the [Justfile](Justfile). `HOST` is the flake
 attribute. `build`, `diff`, `switch` and `audit-candidate` default it to the machine you are on;
-`deploy`, `dry-activate` and `checks` require it.
+`deploy` and `dry-activate` require it.
 
 ```bash
 just build  [HOST]      # build without activating
