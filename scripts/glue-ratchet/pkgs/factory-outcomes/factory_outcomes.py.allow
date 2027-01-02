@@ -15,3 +15,5 @@ python	+11	#2412	the PRs, issues, comments and reviews kept only when AUTHOR wro
 python	+2	#2292	the cause pr_state hands settle on the Item and the CAUSED rows it picks, so a CONFLICTING mergeable fires conflict and a grade under 9 grade; retire with the #2091 row
 python	+4	#2497	the merged and closed PRs priced from their slot jobs before the Session: path, and the 24 h role reading; retire with the #2091 row
 python	+20	#2100	the owner's core and graphql GitHub rate limits from gh api rate_limit for the factory-limits page, a failed or malformed reply a failed github-rate source with no series; retire with the #2091 row
+python	+3	#2677	the core and graphql rate limits read from the X-Ratelimit headers of one real call each, a 403 included, and their used count (#2677 step 2), since gh api rate_limit read 4767 left while calls got 403; retire with the #2091 row
+python	+16	#2706	per --slots slot its state, window, open job kind and item and the time it took that job or was freed, from the picker transitions already read, for the workers page; retire with the #2091 row

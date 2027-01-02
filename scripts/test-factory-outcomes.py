@@ -75,13 +75,17 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
 FAKE_GH = r'''
 import json, os, pathlib, re, sys
 args = sys.argv[1:]
-if args == ["api", "rate_limit"]:
-    f = pathlib.Path(os.environ["FIXTURE_DIR"], "rate_limit.json")
-    if not f.exists():
-        print("gh: HTTP 502: Bad Gateway (https://api.github.com/rate_limit)", file=sys.stderr)
+if args[:2] == ["api", "-i"]:
+    f = pathlib.Path(os.environ["FIXTURE_DIR"], "rate.json")
+    resource = "graphql" if args[2:] == ["graphql", "-f", "query={viewer{login}}"] else "core" if args[2:] == ["users/sammasak"] else None
+    reply = json.loads(f.read_text()).get(resource) if f.exists() and resource else None
+    if reply is None:
+        print(f"gh: HTTP 502: Bad Gateway ({args})", file=sys.stderr)
         sys.exit(1)
-    sys.stdout.write(f.read_text())
-    sys.exit(0)
+    sys.stdout.write(reply["out"])
+    if reply["rc"]:
+        print("gh: API rate limit exceeded for user ID 1. (HTTP 403)", file=sys.stderr)
+    sys.exit(reply["rc"])
 query = next(a.split("=", 1)[1] for a in args if a.startswith("query="))
 if "refs(" in query or "defaultBranchRef" in query:
     name = next(a.split("=", 1)[1] for a in args if a.startswith("name="))
@@ -200,7 +204,7 @@ MAIN_METRICS = {"factory_pr_opened_timestamp_seconds", "factory_review_first_gra
 BRANCH_METRICS = {"factory_pool_branches_without_pr", "factory_pool_branch_without_pr_oldest_seconds",
                   "factory_pool_recent_branch_without_pr_oldest_seconds"}
 CYCLE_METRICS = {"factory_slot_item_mismatch_total", "factory_slot_item_mismatch_info"}
-RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds"}
+RATE_METRICS = {"factory_github_rate_read_up", "factory_github_rate_remaining", "factory_github_rate_limit", "factory_github_rate_reset_timestamp_seconds", "factory_github_rate_used"}
 TARGETS = {"acer-swift": {"node": "acer-swift", "probes": ["alloy-http", "gateway-admin"], "scheduled": True},
            "black-pi": {"node": "black-pi", "probes": ["prometheus"], "scheduled": True},
            "lenovo": {"node": "lenovo-21CB001PMX", "probes": ["ntfy"], "scheduled": False}}
@@ -1364,45 +1368,56 @@ def check_run(exe, tmp, src, shas):
 
 
 def check_rate(exe, tmp):
-    """The owner's core and graphql rate limits from gh api rate_limit, search left out, over check_run's clone and
-    records: remaining, limit and reset per resource with the read up; a gh that fails, a reply missing a resource's
-    field, a remaining above its limit or below 0, and a limit of 0 each write the read down and no rate series, never
-    a 0 left, and none of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
+    """The owner's core and graphql rate limits from the X-Ratelimit headers of one real call each, gh api -i
+    users/OWNER and a viewer query, over check_run's clone and records: remaining, limit, reset and used per resource
+    with the read up, a 403 with 0 left as well; a gh that fails without headers, a reply missing a header, a remaining
+    above its limit or below 0, and a limit of 0 each write the read down and no rate series, never a 0 left, and none
+    of them writes a factory_outcomes_source_failed series, which the picker reads as WIP unknown."""
     rated = lambda rows: {k: v for k, v in rows.items() if k.startswith("factory_github_rate_")
                           and k != "factory_github_rate_read_up"}
-    good = json.loads((FIXTURES / "rate_limit.json").read_text())
-    cases = [("good", good), ("absent", None)]
-    for name, edits in (("no-field", [("graphql", "remaining", None)]), ("over", [("core", "remaining", 5001)]),
-                        ("negative", [("core", "remaining", -1)]),
-                        ("zero", [("graphql", "limit", 0), ("graphql", "remaining", 0)])):
-        bad = json.loads(json.dumps(good))
-        for resource, field, value in edits:
-            if value is None:
-                del bad["resources"][resource][field]
-            else:
-                bad["resources"][resource][field] = value
-        cases.append((name, bad))
+
+    def reply(resource, status="200 OK", rc=0, drop=(), **fields):
+        read = {"limit": 5000, "remaining": 3800, "reset": 1797868800, "used": 1200} | fields
+        head = ["Access-Control-Expose-Headers: ETag, X-RateLimit-Limit, X-RateLimit-Remaining"]
+        head += [f"X-Ratelimit-{k.title()}: {v}" for k, v in {**read, "resource": resource}.items() if k not in drop]
+        return {"rc": rc, "out": f"HTTP/2.0 {status}\n" + "".join(h + "\r\n" for h in head) + '\r\n{"login": "x"}'}
+
+    core, graphql = reply("core"), reply("graphql", remaining=250, reset=1797867000, used=4750)
+    cases = [("good", {"core": core, "graphql": graphql}),
+             ("refused", {"core": reply("core", "403 Forbidden", 1, remaining=0, used=5000), "graphql": graphql}),
+             ("absent", None), ("no-core", {"graphql": graphql}),
+             ("no-field", {"core": core, "graphql": reply("graphql", drop=("remaining",))}),
+             ("other-resource", {"core": reply("search"), "graphql": graphql}),
+             ("over", {"core": reply("core", remaining=5001), "graphql": graphql}),
+             ("negative", {"core": reply("core", remaining=-1), "graphql": graphql}),
+             ("zero", {"core": core, "graphql": reply("graphql", limit=0, remaining=0)})]
     got = {}
-    for name, reply in cases:
+    for name, replies in cases:
         fx, state, out = tmp / f"rate-fx-{name}", tmp / f"rate-{name}", tmp / "out" / f"rate-{name}.prom"
         fx.mkdir()
         state.mkdir()
-        if reply is not None:
-            (fx / "rate_limit.json").write_text(json.dumps(reply))
+        if replies is not None:
+            (fx / "rate.json").write_text(json.dumps(replies))
         r = run(exe, tmp, tmp / "deploy", tmp / "clone.git", state, out, "herman", more={"FIXTURE_DIR": str(fx)})
         rows = series(out.read_text() if out.exists() else "")
         sources = {k for k in rows if k.startswith("factory_outcomes_source_failed") and "rate" in k}
         got[name] = (r.returncode, rows.get("factory_github_rate_read_up"), rated(rows), sources)
-    want = {key(m, resource=res): v for res, (left, cap, reset) in
-            (("core", (3800, 5000, 1797868800)), ("graphql", (250, 5000, 1797867000)))
-            for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
-                         ("factory_github_rate_reset_timestamp_seconds", reset))}
-    check(got["good"] == (0, 1, want, set()),
-          f"a good rate_limit reply writes core's and graphql's remaining, limit and reset, not search's, with"
-          f" the read up (rc, read up, series, rate sources: {got['good']})")
-    check(all(got[n] == (0, 0, {}, set()) for n in ("absent", "no-field", "over", "negative", "zero")),
-          f"a failing gh, a missing field, a remaining over its limit or below 0 and a limit of 0 each write the read down"
-          f" and no rate series or failed source ({ {n: g for n, g in got.items() if n != 'good'} })")
+    want = lambda core_left, core_used: {
+        key(m, resource=res): v for res, (left, cap, reset, used) in
+        (("core", (core_left, 5000, 1797868800, core_used)), ("graphql", (250, 5000, 1797867000, 4750)))
+        for m, v in (("factory_github_rate_remaining", left), ("factory_github_rate_limit", cap),
+                     ("factory_github_rate_reset_timestamp_seconds", reset), ("factory_github_rate_used", used))}
+    check(got["good"] == (0, 1, want(3800, 1200), set()),
+          f"good rate headers write core's and graphql's remaining, limit, reset and used with the read up"
+          f" (rc, read up, series, rate sources: {got['good']})")
+    check(got["refused"] == (0, 1, want(0, 5000), set()),
+          f"a 403 rate-limit answer writes core's remaining 0 and used 5000 from its headers with the read up, not a"
+          f" failed source ({got['refused']})")
+    bad = ("absent", "no-core", "no-field", "other-resource", "over", "negative", "zero")
+    check(all(got[n] == (0, 0, {}, set()) for n in bad),
+          f"a gh failing without headers, a missing header, another resource's headers, a remaining over its limit or"
+          f" below 0 and a limit of 0 each write the read down and no rate series or failed source"
+          f" ({ {n: got[n] for n in bad} })")
 
 
 def check_strangers(exe, tmp, src, shas):
@@ -1675,6 +1690,42 @@ def check_slot_cycles(exe, fo, tmp):
                            ("state.cycles[sid] = (item, at)", "state.cycles.setdefault(sid, (item, at))")):
         mut = cycle_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
         check(mut != [], f"mutant: {anchor} made {mutant} fails cycle_problems ({mut})")
+
+
+def slot_since_problems(fo):
+    """fo.slot_since over the slot-cycles fixture plus acer-swift-dev2 taking a review of sammasak/nixos-config#7 and
+    msi-ms7758-dev1 a fix of skills#8: a busy or stuck slot carries its job's kind, item and start, a freed one its free
+    time and no item, a slot whose worker reports nothing is off, and a window no day opens is closed."""
+    state = fo.State({}, set())
+    entries = [json.loads(line) for line in (FIXTURES / "slot-cycles.jsonl").read_text().splitlines()]
+    fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries] + [
+        (1797763000.0, "factory-transition machine=slot from=free to=working event=review "
+                       "item=sammasak/nixos-config#7 slot=acer-swift-dev2 by=picker result=transition"),
+        (1797763100.0, "factory-transition machine=slot from=free to=working event=fix item=skills#8 "
+                       "slot=msi-ms7758-dev1 by=picker result=transition")])
+    picked = SLOTS + [{"host": "asus-b460m", "slot": "dev1", "kinds": ["light-review"],
+                       "window": [{"days": [], "wake": "08:30", "off": "21:00"}]}]
+    states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
+              ("asus-b460m", "dev1"): "free"}
+    got = fo.slot_since(states, picked, state, datetime(2026, 12, 21, 12, tzinfo=UTC))
+    row = lambda h, s, st, since, window="open", kind="", item="": (
+        {"host": h, "slot": s, "state": st, "window": window, "kind": kind, "item": item}, since)
+    want = [row("acer-swift", "dev1", "free", 1797761600.0),
+            row("acer-swift", "dev2", "busy", 1797763000.0, kind="review", item="sammasak/nixos-config#7"),
+            row("msi-ms7758", "dev1", "stuck", 1797763100.0, kind="fix", item="skills#8"),
+            row("msi-ms7758", "dev2", "off", 1797761900.0),
+            row("asus-b460m", "dev1", "free", 0.0, window="closed")]
+    return [] if got == want else [got]
+
+
+def check_slot_since(exe, fo):
+    bad = slot_since_problems(fo)
+    check(bad == [], f"slot_since gives each listed slot's state, window, open job and its time ({bad})")
+    for anchor, mutant in (('states.get((host, slot), "off")', 'states.get((host, slot), "free")'),
+                           ('state.jobs[sid] = ("", at)', "pass"),
+                           ('if st in ("busy", "stuck") else ""', 'if st == "busy" else ""')):
+        mut = slot_since_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
+        check(mut != [], f"mutant: {anchor} made {mutant} fails slot_since_problems ({mut})")
 
 
 def check_deadline(exe, tmp):
@@ -2126,6 +2177,12 @@ def check_loop(exe, fo, tmp, src, shas):
     got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
     check(got == {"busy": 1, "free": 0, "stuck": 1}, f"through the CLI, msi dev2's idle claim with its guest at 0.4 "
           f"cores is busy and dev1's, flat, is stuck ({got})")
+    since = {k: v for k, v in rows.items() if k.startswith("factory_slot_since_timestamp_seconds")}
+    want = {key("factory_slot_since_timestamp_seconds", host=h, slot=s, state=st, window="open", kind="", item=""): 0
+            for h, s, st in (("acer-swift", "dev1", "off"), ("acer-swift", "dev2", "off"),
+                             ("msi-ms7758", "dev1", "stuck"), ("msi-ms7758", "dev2", "busy"))}
+    check(since == want, f"through the CLI, each listed slot has one since series with its state, acer's unread "
+          f"slots off, and no job or time while no transition names one ({since})")
     assigned = {k: v for k, v in rows.items() if k.startswith(("factory_state_unassigned_", "factory_free_slots",
                                                                "factory_slot_host_deployed_info"))}
     want = {key("factory_free_slots", kind=k): 0 for k in ("implement", "review")}
@@ -2540,6 +2597,7 @@ def main():
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
         check_slot_cycles(exe, fo, tmp)
+        check_slot_since(exe, fo)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)

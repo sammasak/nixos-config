@@ -268,8 +268,6 @@ in
           import subprocess
           import sys
 
-          OFF = "Maps is not configured: no geocoding provider is set, so no place was looked up and nothing left the server."
-
 
           def remote(script):
               return subprocess.run(
@@ -290,8 +288,10 @@ in
           remote("systemctl is-active --quiet assistant-maps.service")
           tools = sorted(t["name"] for t in rpc("tools/list", {})["tools"])
           assert tools == sorted(json.loads('${builtins.toJSON maps.functions}')), tools
-          trip = rpc("tools/call", {"name": "plan_trip", "arguments": {"trip": "live check", "stops": [{"place": "Stockholm"}, {"place": "Uppsala"}]}})
-          assert trip["content"][0]["text"] == OFF and trip["_meta"]["map"]["pins"] == [], trip
+          found = rpc("tools/call", {"name": "search_places", "arguments": {"query": "Uppsala", "limit": 1}})
+          pins = found["_meta"]["map"]["pins"]
+          assert found["content"][0]["text"].startswith("1. Uppsala, SE") and [p["name"] for p in pins] == ["Uppsala"], found
+          assert abs(pins[0]["lat"] - 59.86) < 0.1 and abs(pins[0]["lon"] - 17.64) < 0.1, pins
           peak, cap = remote(
               "systemctl show -P MemoryPeak assistant-maps.slice; systemctl show -P MemoryMax assistant-maps.slice"
           ).split()
@@ -363,7 +363,10 @@ in
         '';
         github-rate = pkgs.writeScriptBin "github-rate" ''
           #!${lib.getExe pkgs.gawk} -f
-          BEGIN { ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2 }
+          BEGIN {
+            if (system("${lib.getExe' pkgs.openssh "ssh"} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes deploy@" ARGV[1] " sudo systemctl start factory-outcomes.service") != 0) exit
+            ARGV[1] = "/var/lib/factory-outcomes/factory.prom"; ARGC = 2
+          }
           $1 == "factory_outcomes_last_run_timestamp_seconds" { last = $2 }
           $1 == "factory_github_rate_read_up" { up = $2 }
           match($1, /^factory_github_rate_(remaining|limit)\{resource="(core|graphql)"\}$/, m) && $2 >= 0 { seen[m[1] m[2]] = 1 }
@@ -379,6 +382,7 @@ in
           #!${lib.getExe pkgs.gawk} -f
           @load "filefuncs"
           BEGIN {
+            if (system("XDG_RUNTIME_DIR=/run/user/$(${lib.getExe' pkgs.coreutils "id"} -u) ${lib.getExe' pkgs.systemd "systemctl"} --user start usage-reset-pages.service") != 0) exit
             ARGV[1] = "/var/lib/claude-plan-metrics/claude-plan.prom"; ARGC = 2
             if (stat(ARGV[1], st) != 0 || systime() - st["mtime"] > 900) { stale = 1; exit }
           }

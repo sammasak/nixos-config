@@ -27,6 +27,7 @@ let
   pages = [
     (link "Factory map" "/d/factory-map")
     (link "Factory throughput" "/d/factory-throughput")
+    (link "Factory workers" "/d/factory-workers")
     (link "Project" "/d/project")
     (link "Fleet" "/d/fleet")
     (link "Hosts" "/d/hosts")
