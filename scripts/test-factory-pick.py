@@ -1222,6 +1222,70 @@ def check_wip(tmp):
         check(r.rc == 0 and r.claims() == want, f"WIP {what}: {r.claims()} ({r.err[-200:]})")
 
 
+def plan_prom(used=0.56, resets=NOW_TS + 3 * 86400, read=NOW_TS - 60, up=1):
+    lines = [f"claude_plan_reading_up {up}"]
+    lines += [] if read is None else [f"claude_plan_reading_timestamp_seconds {read}"]
+    lines += [f'claude_plan_used_ratio{{window="five_hour"}} 0.99', f'claude_plan_used_ratio{{window="seven_day"}} {used}',
+              f'claude_plan_resets_at_timestamp_seconds{{window="seven_day"}} {resets}']
+    return "\n".join(lines) + "\n"
+
+
+def check_plan(tmp):
+    pf, st = tmp / "claude-plan.prom", tmp / "plan-stamp.prom"
+    world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2, "agent:pool-ready", "hotfix"),
+                                issue(9, 3, "agent:pool-ready")]}}
+    slots = [slot("dev1"), slot("dev2")]
+    hot_only = [("acer-swift-dev1", "o/r#8", "implement")]
+    open_ = [("acer-swift-dev1", "o/r#8", "implement"), ("acer-swift-dev2", "o/r#7", "implement")]
+    four = NOW_TS + 4 * 86400
+    for what, text, want, pace, reason in [
+            ("ahead, pace +0.15 (used 0.58, 3/7 elapsed)", plan_prom(used=round(3 / 7 + 0.15, 6), resets=four),
+             hot_only, 0.15, "implement held (hotfix only)"),
+            ("inside the band, pace +0.05", plan_prom(used=round(3 / 7 + 0.05, 6), resets=four), open_, 0.05,
+             "implement open"),
+            ("behind, used 0.56 with 3 days left", plan_prom(), open_, 0.56 - 4 / 7, "implement open"),
+            ("a stale reading, 31 min old", plan_prom(used=0.99, read=NOW_TS - 31 * 60), open_, None, "not within"),
+            ("a missing file", None, open_, None, "unknown ("),
+            ("a reset in the past", plan_prom(used=0.99, resets=NOW_TS - 60), open_, None, "not within the week"),
+            ("a reading that is down", plan_prom(used=0.99, up=0), open_, None, "not 1"),
+            ("no reading time", plan_prom(used=0.99, read=None), open_, None, "not within"),
+            ("a reset over a week away", plan_prom(used=0.99, resets=NOW_TS + 8 * 86400), open_, None, "not within the week"),
+            ("a NaN used ratio", plan_prom(used="NaN", resets=four), open_, None, "no seven_day used ratio")]:
+        if text is None:
+            pf.unlink(missing_ok=True)
+        else:
+            pf.write_text(text)
+        st.unlink(missing_ok=True)
+        r = run(tmp, world, slots=slots, args=("--repo", "o/r", "--plan-file", str(pf), "--stamp", str(st)))
+        got = {k: float(v) for k, v in (line.split() for line in st.read_text().splitlines())}
+        line = [x for x in r.err.splitlines() if "plan claude:" in x]
+        check(r.rc == 0 and r.claims() == want and len(line) == 1 and reason in line[0]
+              and got.get('factory_pick_plan_held{plan="claude"}') == (1 if want == hot_only else 0)
+              and (pace is None) == ('factory_pick_plan_pace{plan="claude"}' not in got)
+              and (pace is None or abs(got['factory_pick_plan_pace{plan="claude"}'] - pace) < 0.001),
+              f"plan {what}: {r.claims()}, {line}, {got} ({r.err[-300:]})")
+    pf.write_text(plan_prom(used=0.99, read=NOW_TS - 31 * 60))
+    st.write_text('factory_pick_plan_pace{plan="claude"} 0.3\nfactory_pick_plan_held{plan="claude"} 1\n')
+    run(tmp, world, slots=slots, args=("--repo", "o/r", "--plan-file", str(pf), "--stamp", str(st)))
+    got = st.read_text()
+    check("factory_pick_plan_pace" not in got and 'factory_pick_plan_held{plan="claude"} 0' in got,
+          f"an unknown reading drops the last stamp's pace and stamps held 0 ({got!r})")
+    fix = {"issues": {"o/r": [issue(7, 1, "agent:pool-running")]},
+           "pulls": {"o/r": [pull(20, 2, ref="pool/r-7")]},
+           "comments": {"o/r#7": [claim(1, "dev2", "implement"), comment(2, f"Done: PR #20 (head {HEAD})")],
+                        "o/r#20": [claim(3, "pi1", "review"), comment(4, f"Review\nGrade: 8/10 (head {HEAD})\nEvidence: x"),
+                                   comment(5, "Done: acer-swift-pi1\nNext: review")]}}
+    pf.write_text(plan_prom(used=0.99, resets=four))
+    r = run(tmp, fix, slots=[slot("dev1")], args=("--repo", "o/r", "--plan-file", str(pf)))
+    check(r.rc == 0 and [c[1:] for c in r.claims()] == [("o/r#20", "fix")],
+          f"ahead of the line, a fix still starts ({r.claims()}, {r.err[-300:]})")
+    r = run(tmp, world, slots=slots)
+    check(r.rc == 0 and r.claims() == open_ and "plan claude" not in r.err,
+          f"without --plan-file nothing is held or logged ({r.claims()}, {r.err[-300:]})")
+    pf.unlink(missing_ok=True)
+    st.unlink(missing_ok=True)
+
+
 def check_window(tmp):
     win = {"days": [1, 2, 3, 4, 5], "wake": "08:30", "off": "21:00"}
     world = {"issues": {"o/r": [issue(7, 1, "agent:pool-ready"), issue(8, 2)]},
@@ -3490,6 +3554,9 @@ def check_unit(tmp, path, github_hosts):
     check("--stamp" in argv and argv[argv.index("--stamp") + 1] == "/var/lib/herdr-metrics/factory-pick.prom",
           f"the unit stamps the textfile FactoryPickStale and FactoryPickPastDeadline read ({argv})")
     argv[argv.index("--stamp") + 1] = str(tmp / "factory-pick.prom")
+    check("--plan-file" in argv and argv[argv.index("--plan-file") + 1] == "/var/lib/claude-plan-metrics/claude-plan.prom",
+          f"the unit reads usage-reset-pages' Claude plan textfile for the weekly pace ({argv})")
+    argv[argv.index("--plan-file") + 1] = str(tmp / "unit-claude-plan.prom")
     hooks = json.loads(pathlib.Path(argv[argv.index("--hooks") + 1]).read_text()) if "--hooks" in argv else None
     check(hooks == [{"machine": "work-item", "from": "mergeable", "to": to, "unit": "factory-hook-merged@.service"}
                     for to in ("merged_not_live", "completed")],
@@ -3583,7 +3650,7 @@ def main():
             f.write_text(f"#!{sys.executable} -IS\nTOOL = {tool!r}\nLOCAL = {socket.gethostname()!r}\n" + FAKE)
             f.chmod(0o755)
         for test in (check_modes, check_claims, check_selection, check_stops, check_links, check_unlinked, check_two_ticks,
-                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_window, check_local_herdr, check_herdr_agent, check_failures,
+                     check_own_pr, check_review_while_author_busy, check_review_first, check_grades, check_grade_authors, check_bound, check_null_author, check_work, check_third_party, check_busy, check_close, check_wip, check_plan, check_window, check_local_herdr, check_herdr_agent, check_failures,
                      check_machines, check_free, check_deadline, check_timeout, check_fix_done, check_prove, check_interrupt, check_merge,
                      check_transitions, check_unmatched, check_records, check_light_review, check_comments_cache):
             test(tmp)
