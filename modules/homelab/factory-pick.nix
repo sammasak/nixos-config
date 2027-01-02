@@ -134,7 +134,21 @@ in
   options.homelab.factoryPick.hooks = lib.mkOption {
     type = lib.types.listOf (
       lib.types.submodule {
-        options = lib.genAttrs [ "machine" "from" "to" "unit" ] (_: lib.mkOption { type = lib.types.str; });
+        options =
+          lib.mapAttrs
+            (
+              _: description:
+              lib.mkOption {
+                type = lib.types.str;
+                inherit description;
+              }
+            )
+            {
+              machine = "The machine of pkgs/factory-machine/table.json whose transition starts the unit.";
+              from = "The state of `machine` the transition leaves.";
+              to = "The state of `machine` the transition enters.";
+              unit = "The user unit the picker starts after the transition; a template unit takes the item as its instance.";
+            };
       }
     );
     default = [ ];
