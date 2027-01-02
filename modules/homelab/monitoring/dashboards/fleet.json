@@ -30,6 +30,7 @@
     {
       "id": 1,
       "type": "stat",
+      "description": "Count of selected hosts whose node-exporter answered its last scrape (up == 1).",
       "title": "Up",
       "gridPos": {
         "h": 4,
@@ -62,6 +63,7 @@
     {
       "id": 2,
       "type": "stat",
+      "description": "Count of selected hosts that are not answering but are inside their planned off time (homelab:node:planned_off). These are expected and need no action.",
       "title": "Asleep as planned",
       "gridPos": {
         "h": 4,
@@ -94,6 +96,7 @@
     {
       "id": 3,
       "type": "stat",
+      "description": "Count of selected hosts that are not answering outside any planned off time. Good is 0; red from 1, meaning a host is off or unreachable when it should be up.",
       "title": "Down unexpectedly",
       "gridPos": {
         "h": 4,
@@ -255,6 +258,7 @@
     {
       "id": 7,
       "type": "state-timeline",
+      "description": "Each selected host over time: up (node-exporter answers), asleep (not answering inside its planned off time) or down (not answering outside it). Red stretches are unplanned outages.",
       "title": "Who was up, asleep or down",
       "gridPos": {
         "h": 8,
@@ -604,6 +608,7 @@
     {
       "id": 10,
       "type": "logs",
+      "description": "One line per deploy run from lenovo: the flake attribute, its result, the deployed commit sha and how many seconds it took. A result other than success is a failed deploy to read further.",
       "title": "Deploys (just deploy from lenovo, by flake attribute)",
       "gridPos": {
         "h": 8,

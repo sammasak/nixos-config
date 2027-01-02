@@ -70,6 +70,7 @@
     {
       "id": 2,
       "type": "stat",
+      "description": "Whether AdGuard Home's protection (ad and tracker filtering) is on, from its control API. Off means DNS still resolves but nothing is blocked.",
       "title": "Filtering",
       "gridPos": {
         "h": 4,
@@ -206,6 +207,7 @@
     {
       "id": 6,
       "type": "stat",
+      "description": "DNS queries AdGuard Home answered in the current hour, from its statistics. A sudden drop to zero while clients are awake means they stopped using it.",
       "title": "Queries this hour",
       "gridPos": {
         "h": 4,
@@ -264,6 +266,7 @@
     {
       "id": 8,
       "type": "timeseries",
+      "description": "AdGuard Home's average time to answer a DNS query, in seconds, over its statistics interval. Tens of milliseconds or more means slow upstreams and slow page loads.",
       "title": "Average processing time",
       "gridPos": {
         "h": 8,
@@ -335,6 +338,7 @@
     {
       "id": 10,
       "type": "logs",
+      "description": "Warning and error lines from adguardhome.service's journal on the DNS host. Good is few or none; repeated errors explain failed lookups.",
       "title": "AdGuard warnings and errors",
       "gridPos": {
         "h": 8,

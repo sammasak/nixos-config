@@ -108,6 +108,7 @@
     {
       "id": 3,
       "type": "stat",
+      "description": "Seconds since the selected host last booted (node_boot_time_seconds). A value that drops to minutes without a planned deploy or wake means an unexpected reboot.",
       "title": "Uptime",
       "gridPos": {
         "h": 4,
@@ -137,6 +138,7 @@
     {
       "id": 4,
       "type": "gauge",
+      "description": "Percent of CPU time not idle, averaged over every core of the host. Yellow from 80%, red from 90%; a host that stays red is short of CPU.",
       "title": "CPU busy",
       "gridPos": {
         "h": 4,
@@ -185,6 +187,7 @@
     {
       "id": 5,
       "type": "gauge",
+      "description": "Percent of RAM not available to new work (1 - MemAvailable / MemTotal). Yellow from 80%, red from 90%; near 100% the kernel starts reclaiming hard and may OOM-kill.",
       "title": "Memory used",
       "alertLimits": ["NodeMemoryHighUtilization"],
       "gridPos": {
@@ -234,6 +237,7 @@
     {
       "id": 6,
       "type": "gauge",
+      "description": "Percent of the / filesystem used. Yellow from 80%, red from 90%; a full root breaks builds, logs and switches, so garbage-collect the store before it reaches 100%.",
       "title": "Root filesystem used",
       "alertLimits": [{ "limit": "NodeFilesystemSpaceFillingUp", "from": 100 }, { "limit": "NodeFilesystemAlmostOutOfSpace", "from": 100 }],
       "gridPos": {
@@ -331,6 +335,7 @@
     {
       "id": 8,
       "type": "stat",
+      "description": "Five-minute load average divided by the number of cores, so 100% means one runnable or waiting task per core. Well above 100% means work is queuing for CPU or disk.",
       "title": "Load 5m per core",
       "gridPos": {
         "h": 4,
@@ -360,6 +365,7 @@
     {
       "id": 9,
       "type": "stat",
+      "description": "Processes the kernel's OOM killer ended on this host over the dashboard range (node_vmstat_oom_kill). Good is 0; red from 1, meaning memory ran out and something was killed.",
       "title": "OOM kills (range)",
       "gridPos": {
         "h": 4,
@@ -401,6 +407,7 @@
     {
       "id": 10,
       "type": "timeseries",
+      "description": "CPU busy and memory used, in percent, over time: the two gauges above as lines. A plateau near 100% shows when the host was saturated.",
       "title": "CPU and memory",
       "alertLimits": ["NodeMemoryHighUtilization"],
       "gridPos": {
@@ -437,6 +444,7 @@
     {
       "id": 11,
       "type": "timeseries",
+      "description": "Bytes per second received (above zero) and sent (below zero) on the physical NICs; loopback, bridges, containers, VPN and tunnel devices are left out. A flat zero on an awake host means its link is down.",
       "title": "Network (physical interfaces)",
       "gridPos": {
         "h": 7,
@@ -470,6 +478,7 @@
     {
       "id": 12,
       "type": "timeseries",
+      "description": "Bytes per second read (above zero) and written (below zero) on the physical disks; device-mapper and md devices are left out so nothing counts twice. Long sustained peaks show when the disk was the bottleneck.",
       "title": "Disk I/O",
       "gridPos": {
         "h": 7,

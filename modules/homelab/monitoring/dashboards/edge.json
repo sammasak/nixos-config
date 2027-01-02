@@ -79,6 +79,7 @@
     {
       "id": 2,
       "type": "state-timeline",
+      "description": "Each blackbox probe target (one URL each) as up or down over time: probe_success from the blackbox exporter. A red stretch is time the site did not answer as expected from outside.",
       "title": "Up and down over time",
       "gridPos": {
         "h": 7,
@@ -130,6 +131,7 @@
     {
       "id": 3,
       "type": "bargauge",
+      "description": "Fraction of blackbox probes that succeeded over the dashboard range, per target. Green from 99%; below it, the target failed often enough to notice.",
       "title": "Availability over the range",
       "gridPos": {
         "h": 8,
@@ -266,6 +268,7 @@
     {
       "id": 6,
       "type": "table",
+      "description": "The HTTP status code each blackbox target returned on its latest probe. 2xx or 3xx is normal; 4xx, 5xx or 0 (no answer) means the site is broken for a user.",
       "title": "HTTP status now",
       "gridPos": {
         "h": 8,
@@ -396,6 +399,7 @@
     {
       "id": 10,
       "type": "timeseries",
+      "description": "HTTP requests Caddy is handling right now, summed per server block (caddy_http_requests_in_flight). A count that climbs and stays up means a backend is slow to answer.",
       "title": "In flight, by server",
       "gridPos": {
         "h": 8,
@@ -455,6 +459,7 @@
     {
       "id": 12,
       "type": "logs",
+      "description": "Journal lines of the acme-* units on every host, shipped to Loki. Look for errors here when a certificate nears expiry; no lines over a long range is normal between renewals.",
       "title": "Certificate renewals (ACME, every host)",
       "gridPos": {
         "h": 8,
@@ -718,6 +723,7 @@
     {
       "id": 17,
       "type": "stat",
+      "description": "The 95th-percentile time, in seconds, an Authentik flow stage took over the dashboard range. A few seconds or more means sign-in feels slow to users.",
       "title": "Sign-in stage p95 (range)",
       "gridPos": {
         "h": 4,

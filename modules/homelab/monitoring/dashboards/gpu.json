@@ -75,6 +75,7 @@
     {
       "id": 2,
       "type": "gauge",
+      "description": "Fraction of GPU memory in use on each GPU host (used / total bytes from nvidia-smi). Near 100% a model load or a new job can fail for lack of VRAM.",
       "title": "VRAM used",
       "gridPos": {
         "h": 5,
@@ -148,6 +149,7 @@
     {
       "id": 4,
       "type": "stat",
+      "description": "The GPU's current temperature in degrees Celsius and its fan speed as a fraction of full. A temperature in the high 80s or a fan pinned at 100% means the card is running hot.",
       "title": "Temperature and fan",
       "gridPos": {
         "h": 5,
@@ -206,6 +208,7 @@
     {
       "id": 5,
       "type": "timeseries",
+      "description": "GPU memory used and the card's total, in bytes, over time. Used meeting total means the card ran out of VRAM.",
       "title": "VRAM",
       "gridPos": {
         "h": 8,
@@ -239,6 +242,7 @@
     {
       "id": 6,
       "type": "timeseries",
+      "description": "GPU compute utilisation and fan speed, each as a fraction of full, over time. Utilisation near zero while a job should run means the job is not using the GPU.",
       "title": "Utilisation and fan",
       "gridPos": {
         "h": 8,
@@ -402,6 +406,7 @@
     {
       "id": 10,
       "type": "logs",
+      "description": "Journal lines where the NVIDIA kernel driver reports an Xid error or that the GPU fell off the bus. Good is no lines; any line is a driver or hardware fault worth reading.",
       "title": "NVIDIA driver errors (Xid)",
       "gridPos": {
         "h": 8,

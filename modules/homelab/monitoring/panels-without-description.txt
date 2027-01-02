@@ -44,38 +44,9 @@ dark-factory.json: Returns from ready to running per issue that ran, last 14 day
 dark-factory.json: Review rounds per PR
 dark-factory.json: Reviews passed on the first verdict
 dark-factory.json: Triage verdicts corrected in the last 14 days (class swapped, ready to hold), by repo
-dns.json: AdGuard warnings and errors
-dns.json: Average processing time
-dns.json: Filtering
-dns.json: Queries this hour
-edge.json: Availability over the range
-edge.json: Certificate renewals (ACME, every host)
-edge.json: HTTP status now
-edge.json: In flight, by server
-edge.json: Sign-in stage p95 (range)
-edge.json: Up and down over time
-fleet.json: Asleep as planned
-fleet.json: Deploys (just deploy from lenovo, by flake attribute)
-fleet.json: Down unexpectedly
-fleet.json: Up
-fleet.json: Who was up, asleep or down
-gpu.json: NVIDIA driver errors (Xid)
-gpu.json: Temperature and fan
-gpu.json: Utilisation and fan
-gpu.json: VRAM
-gpu.json: VRAM used
 host-logs.json: Error-like lines
 host-logs.json: Journal collector (alloy) warnings and errors
 host-logs.json: Noisiest units (range)
-hosts.json: CPU and memory
-hosts.json: CPU busy
-hosts.json: Disk I/O
-hosts.json: Load 5m per core
-hosts.json: Memory used
-hosts.json: Network (physical interfaces)
-hosts.json: OOM kills (range)
-hosts.json: Root filesystem used
-hosts.json: Uptime
 llm-gateway.json: Answered requests per project and tier
 llm-gateway.json: Attributed HTTP requests by project / requested / physical model / outcome
 llm-gateway.json: Attributed upstream attempts and p95 latency
