@@ -25,28 +25,31 @@ let
     ];
   };
   failures = c: lib.attrNames (lib.filterAttrs (_: lib.id) (broken c));
-  seed = modules: (hosts.acer-swift.extendModules { modules = [ modules ]; }).config;
+  seed = lib.recursiveUpdate hosts.acer-swift.config;
   seeds = map seed [
     {
-      zramSwap.enable = lib.mkForce false;
+      zramSwap.enable = false;
       systemd.oomd.enableSystemSlice = true;
       services.journald.settings.Journal.MaxRetentionSec = "infinity";
-      boot.kernel.sysctl."kernel.kptr_restrict" = lib.mkForce 0;
-      documentation.info.enable = lib.mkForce true;
+      boot.kernel.sysctl."kernel.kptr_restrict" = 0;
+      documentation.info.enable = true;
     }
     {
       zramSwap.swapDevices = 0;
-      systemd.oomd.enableUserSlices = lib.mkForce false;
-      services.journald.settings.Journal.SystemMaxUse = lib.mkForce null;
-      boot.kernel.sysctl."kernel.yama.ptrace_scope" = lib.mkForce 0;
-      documentation.doc.enable = lib.mkForce true;
+      systemd.slices.user.sliceConfig.ManagedOOMMemoryPressure = "auto";
+      services.journald.settings.Journal.SystemMaxUse = null;
+      boot.kernel.sysctl."kernel.yama.ptrace_scope" = 0;
+      documentation.doc.enable = true;
     }
     {
-      zramSwap.enable = lib.mkForce false;
+      zramSwap.enable = false;
       systemd.oomd.enableSystemSlice = true;
-      services.journald.settings.Journal.SystemMaxUse = lib.mkForce null;
-      boot.kernel.sysctl."kernel.dmesg_restrict" = lib.mkForce 0;
-      documentation.nixos.enable = lib.mkForce true;
+      services.journald.settings.Journal = {
+        MaxRetentionSec = "0";
+        SystemMaxUse = null;
+      };
+      boot.kernel.sysctl."kernel.dmesg_restrict" = 0;
+      documentation.nixos.enable = true;
     }
   ];
   report = lib.mapAttrs (_: h: failures h.config) hosts;
