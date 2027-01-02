@@ -326,7 +326,8 @@ def reach(clone: Path, paths: list[str], names: list[str]) -> tuple[str, list[st
 
 
 def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]]:
-    main = f"git+file://{clone.resolve()}?rev={git(clone, 'rev-parse', 'origin/main').stdout.strip()}"
+    rev, _, key = git(clone, "rev-parse", "origin/main", "origin/main^{tree}").stdout.partition("\n")
+    main, key = f"git+file://{clone.resolve()}?rev={rev.strip()}", key.strip()
 
     def ev(cmd: str) -> subprocess.CompletedProcess[str]:
         p = subprocess.run(bounded(None, f"timeout -k 30 {timeout} {cmd}"), cwd=clone, capture_output=True, text=True)
@@ -352,7 +353,6 @@ def toplevels(clone: Path, timeout: int) -> tuple[int, int, list[str], list[str]
     why, names = reach(clone, paths, names)
     print(f"hosts chosen: {why}: {' '.join(names)}")
     tree = each(".", names)
-    key = git(clone, "rev-parse", "origin/main^{tree}").stdout.strip()
     was: dict[str, str | None] = {h: d for h, d in recorded(key).items() if h in names}
     TOPS["reused"] += len(was)
     if was:

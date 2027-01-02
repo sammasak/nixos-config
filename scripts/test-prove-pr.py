@@ -1395,7 +1395,7 @@ with tempfile.TemporaryDirectory() as t:
           (0, False, True))
     pe_hang.touch()
     gh_runs.unlink(missing_ok=True)
-    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "2"))
+    p = prove(tmp, "nixos-config", bare, [91, 92, 93, 94], [], ("--batch", "--total", "5"))
     pe_hang.unlink()
     check("batch: a push-eval timeout posts UNKNOWN on the selecting PR only, never failed=, the part still proved "
           "(#2552)",
