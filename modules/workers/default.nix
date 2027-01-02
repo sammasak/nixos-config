@@ -630,7 +630,9 @@ in
               method POST PUT
               path_regexp ^/(${
                 lib.concatStringsSep "|" (
-                  lib.filter (t: cfg.egressPagesOwner || t != "homelab-owner") (import ../homelab/ntfy-topics.nix)
+                  lib.filter (t: t != "homelab-coordinator" && (cfg.egressPagesOwner || t != "homelab-owner")) (
+                    import ../homelab/ntfy-topics.nix
+                  )
                 )
               })$
             }

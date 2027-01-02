@@ -1,7 +1,15 @@
 { config, lib, ... }:
 let
   acer = config.flake.nixosConfigurations.acer-swift;
-  declared = (rendered acer.config).managed;
+  inherit (acer.pkgs) openWebuiSettings;
+  declared = lib.filter (
+    k:
+    let
+      p = lib.splitString "." k;
+    in
+    lib.isOption (lib.attrByPath p null openWebuiSettings.options.settings)
+    && lib.attrByPath p null acer.config.homelab.assistant.settings != null
+  ) (lib.attrNames (openWebuiSettings.registry.settings // openWebuiSettings.registry.nested));
   blankModule = {
     homelab.assistant.settings = lib.foldl' lib.recursiveUpdate { } (
       map (k: lib.setAttrByPath (lib.splitString "." k) (lib.mkForce null)) declared
@@ -19,7 +27,7 @@ let
         module
       ];
     }).config;
-  failed = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
   rendered =
     c:
     acer.pkgs.openWebuiSettings.render {
@@ -44,8 +52,26 @@ let
   rating = extend { homelab.assistant.settings.ui.enable_message_rating = true; };
   twice =
     (acer.extendModules {
-      modules = [ { homelab.assistant.settings.ui.enable_community_sharing = false; } ];
+      modules = [ { homelab.assistant.settings.rag.content_extraction_engine = ""; } ];
     }).config;
+  rawRating =
+    service:
+    extend {
+      homelab.assistant.settings.ui = {
+        enable_message_rating = true;
+        enable_user_webhooks = true;
+      };
+      systemd.services.assistant = service;
+    };
+  twiceFunction = rawRating (_: {
+    environment = {
+      ENABLE_MESSAGE_RATING = "True";
+      ENABLE_USER_WEBHOOKS = lib.mkIf false "True";
+    };
+  });
+  twiceServiceConfig = rawRating {
+    serviceConfig.Environment = ''"WEBHOOK_NOTE=ENABLE_USER_WEBHOOKS ENABLE_USER_WEBHOOKS=True" ENABLE_MESSAGE_RATING=True'';
+  };
   managedUnion = lib.foldl' (
     acc: keys:
     assert lib.assertMsg (
@@ -55,7 +81,7 @@ let
   ) [ ] (lib.attrValues config.assistantManaged);
   twiceMessage = lib.any (
     m:
-    lib.hasInfix "declares ui.enable_community_sharing, whose environment variable ENABLE_COMMUNITY_SHARING" m
+    lib.hasInfix "declares rag.content_extraction_engine, whose environment variable CONTENT_EXTRACTION_ENGINE" m
   ) (failed twice);
 in
 {
@@ -67,6 +93,17 @@ in
   config.perSystem =
     { pkgs, system, ... }:
     let
+      twiceSeed =
+        name: form: c:
+        assert lib.assertMsg
+          (
+            lib.any (lib.hasInfix "declares ui.enable_message_rating, whose environment variable ENABLE_MESSAGE_RATING") (
+              failed c
+            )
+            && !(builtins.tryEval c.system.build.toplevel.drvPath).success
+          )
+          "${name}: declaring ui.enable_message_rating while assistant.service sets ENABLE_MESSAGE_RATING raw through ${form} does not fail the twice-declared assertion naming it";
+        pkgs.writeText name "ok";
       managedCheck =
         name: c:
         pkgs.runCommand name
@@ -149,8 +186,14 @@ in
               && !(builtins.tryEval twice.system.build.toplevel.drvPath).success
               && !lib.any (lib.hasInfix "whose environment variable") (failed acer.config)
             )
-            "assistant-settings-twice-seed: declaring ui.enable_community_sharing, which assistant.service pins raw as ENABLE_COMMUNITY_SHARING, does not fail the twice-declared assertion naming it";
+            "assistant-settings-twice-seed: declaring rag.content_extraction_engine, which assistant.service pins raw as CONTENT_EXTRACTION_ENGINE, does not fail the twice-declared assertion naming it";
           pkgs.writeText "assistant-settings-twice-seed" "ok";
+        assistant-settings-twice-function-seed =
+          twiceSeed "assistant-settings-twice-function-seed" "a submodule function"
+            twiceFunction;
+        assistant-settings-twice-serviceconfig-seed =
+          twiceSeed "assistant-settings-twice-serviceconfig-seed" "serviceConfig.Environment"
+            twiceServiceConfig;
       };
     };
 }

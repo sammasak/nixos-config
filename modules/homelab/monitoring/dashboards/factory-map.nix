@@ -11,7 +11,7 @@ let
   merged = "factory_pr_merged_timestamp_seconds{${mine}}";
   opened = "factory_pr_opened_timestamp_seconds{${mine}}";
   liveCount = "(count(${verified}) or vector(0))";
-  mergeToLive = "quantile(0.5, ${verified} - on (repo, pr) ${merged})";
+  mergeToLive = "quantile(0.5, min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{${mine}}) - on (repo, pr) (${merged} > time() - 86400))";
   stay =
     state:
     ''histogram_quantile(0.5, sum by (le) (increase(factory_state_dwell_seconds_bucket{${mine},state="${state}"}[24h])))'';

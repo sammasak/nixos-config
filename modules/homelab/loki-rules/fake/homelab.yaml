@@ -51,6 +51,17 @@ groups:
               | __error__=""
             [7d]
           ) by (node, gated)
+      - record: node_sha:deploy_failed:count30m
+        expr: |
+          sum by (node, sha, reason) (
+            count_over_time(
+              {job="platform", kind="deploy"}
+                | logfmt
+                | __error__=""
+                | result="fail"
+              [30m]
+            )
+          )
 
   - name: pi-ticket.records
     interval: 1m

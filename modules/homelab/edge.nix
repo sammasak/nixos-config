@@ -173,6 +173,14 @@ let
         route {
           header >Content-Security-Policy "frame-ancestors 'self' https://${domain}"
           import authentik
+          route /signed-in.svg {
+            forward_auth ${dial backends.${backend}} {
+              uri /api/user
+            }
+            header Content-Type image/svg+xml
+            header Cache-Control no-store
+            respond `<svg xmlns="http://www.w3.org/2000/svg"/>` 200
+          }
           reverse_proxy ${dial backends.${backend}}
         }
       '';
@@ -253,10 +261,17 @@ let
       roles = fleetHosts;
       vhosts = lib.attrNames c.services.caddy.virtualHosts;
       probed = c.sam.fleet.sites;
-      dashboards = map (d: import d { inherit lib; }) [
-        ./monitoring/dashboards/factory-map.nix
-        ./monitoring/dashboards/home.nix
-      ];
+      dashboards =
+        map (d: import d { inherit lib; }) [
+          ./monitoring/dashboards/factory-map.nix
+          ./monitoring/dashboards/home.nix
+        ]
+        ++ [
+          {
+            uid = "factory-workers";
+            title = "Factory workers";
+          }
+        ];
       probes = lib.importJSON ./monitoring/dashboards/edge.json;
       live = [
         (panelOf ./monitoring/dashboards/fleet.json "Who was up, asleep or down")
@@ -496,7 +511,8 @@ in
           ${lib.concatMapStrings (h: ''
             grep -qF 'var-node=${h}"' ${apexMap c}/index.html || { echo "${apexMap c}/index.html links no live status for ${h}"; exit 1; }
           '') (lib.attrNames c.sam.fleet.hosts)}
-          test "$(grep -c '<iframe src="https://grafana.${domain}/d-solo/' ${apexMap c}/index.html)" = 2 || { echo "${apexMap c}/index.html embeds not both live panels"; exit 1; }
+          test "$(grep -cE '<iframe (data-)?src="https://grafana.${domain}/d-solo/' ${apexMap c}/index.html)" = 2 || { echo "${apexMap c}/index.html embeds not both live panels"; exit 1; }
+          test "$(grep -c '<iframe src="https://grafana.${domain}/d-solo/' ${apexMap c}/index.html)" = 1 || { echo "${apexMap c}/index.html starts more than one Grafana sign-in at once"; exit 1; }
         '';
         moved =
           (extendModules {

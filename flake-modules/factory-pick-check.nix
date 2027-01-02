@@ -42,6 +42,60 @@ let
       "container-idle-restart-dev1"
     ] timeouts;
   };
+  t = lib.types;
+  opt = type: lib.mkOption { inherit type; };
+  failed = config.flake.nixosConfigurations.lenovo._module.args.failedAssertions;
+  user = lenovo.sam.profile.username;
+  seed =
+    hooks:
+    (lib.evalModules {
+      specialArgs = { inherit (config.flake.nixosConfigurations.lenovo) pkgs; };
+      modules = [
+        ../modules/homelab/factory-pick.nix
+        {
+          options = {
+            assertions = opt (t.listOf t.unspecified);
+            systemd.user = opt t.raw;
+            systemd.tmpfiles.rules = opt (t.listOf t.str);
+            homelab.herdrMetrics.enable = opt t.bool;
+            networking.hostName = opt t.str;
+            sam = opt t.raw;
+            users.users = opt t.raw;
+            home-manager.users = opt t.raw;
+            services = opt t.raw;
+          };
+          config = {
+            homelab = {
+              herdrMetrics.enable = true;
+              factoryPick = { inherit hooks; };
+            };
+            systemd.tmpfiles.rules = [ "d /var/lib/herdr-metrics 0755 ${user} - -" ];
+            networking.hostName = lenovo.networking.hostName;
+            sam = {
+              inherit (lenovo.sam) profile fleet;
+              herdr.machines = [ ];
+            };
+            users.users.${user}.linger = true;
+            home-manager.users.${user} = { };
+            services.devEnvironments.egress.ntfy.port = 4112;
+          };
+        }
+      ];
+    }).config;
+  hook = to: unit: {
+    machine = "work-item";
+    from = "mergeable";
+    inherit to unit;
+  };
+  merged = "factory-hook-merged@.service";
+  seeds = [
+    (failed (seed [ ]) == [ ])
+    (lib.length (failed (seed [ (hook "running" merged) ])) == 1)
+    (lib.length (failed (seed [ (hook "completed" "factory-hook-gone.service") ])) == 1)
+    (lib.length (failed (seed [ (hook "completed" "factory-hook-merged@") ])) == 1)
+    (lib.length (failed (seed [ (hook "running" "factory-hook-gone.service") ])) == 2)
+    (failed (seed [ (hook "completed" merged) ]) == [ ])
+  ];
 in
 {
   perSystem =
@@ -55,6 +109,8 @@ in
               lenovo.systemd.units."factory-outcomes.service"
             ])
             "a switch on lenovo restarts factory-pick.service or factory-outcomes.service and waits on a full pass (#2474)";
+          assert lib.assertMsg (lib.all lib.id seeds)
+            "modules/homelab/factory-pick.nix, evaluated alone: its merge hooks pass, and a hook on no table row or on no declared user unit fails one assertion each (#2140)";
           pkgs.runCommand "factory-pick"
             {
               nativeBuildInputs = [ pkgs.python3 ];
@@ -70,6 +126,7 @@ in
               cp ${../pkgs/factory-pick/factory_pick.py} pkgs/factory-pick/factory_pick.py
               cp ${../pkgs/factory-machine/table.json} pkgs/factory-machine/table.json
               cp ${../scripts/gate_probe.py} scripts/gate_probe.py
+              cp ${../scripts/prove-pr.py} scripts/prove-pr.py
               cp ${../scripts/test-factory-pick.py} scripts/test-factory-pick.py
               cp ${../pkgs/factory-machine/factory_machine.py} pkgs/factory-machine/factory_machine.py
               python3 scripts/test-factory-pick.py ${

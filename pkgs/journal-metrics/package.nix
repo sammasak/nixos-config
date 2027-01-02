@@ -1,10 +1,13 @@
 {
   lib,
   stdenvNoCC,
-  python3,
+  callPackage,
   ruff,
   mypy,
 }:
+let
+  python = callPackage ../prom-textfile/package.nix { };
+in
 stdenvNoCC.mkDerivation {
   pname = "journal-metrics";
   version = "0.1.0";
@@ -16,7 +19,7 @@ stdenvNoCC.mkDerivation {
     ruff
     mypy
   ];
-  buildInputs = [ python3 ];
+  buildInputs = [ python ];
   dontConfigure = true;
   dontBuild = true;
   doCheck = true;
@@ -24,7 +27,7 @@ stdenvNoCC.mkDerivation {
     runHook preCheck
     ruff check --no-cache --line-length 120 journal_metrics.py
     ruff check --no-cache --line-length 120 --select E,F,W,I,UP,B journal_metrics.py
-    MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python3} journal_metrics.py
+    MYPYPATH=${../prom-textfile} MYPY_CACHE_DIR=$TMPDIR/mypy mypy --strict --python-executable ${lib.getExe python} journal_metrics.py
     runHook postCheck
   '';
   installPhase = ''

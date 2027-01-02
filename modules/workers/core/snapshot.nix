@@ -44,7 +44,9 @@ let
         "${systemctl} freeze ${container name}"
       ];
       ExecStart = lib.concatStringsSep " " [
-        "${pkgs.python3}/bin/python3 -I ${../../../scripts/worker-snapshot.py}"
+        "${
+          lib.getExe (pkgs.callPackage ../../../pkgs/prom-textfile/package.nix { })
+        } -I ${../../../scripts/worker-snapshot.py}"
         systemctl
         name
         "%i"

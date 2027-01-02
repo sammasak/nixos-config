@@ -130,19 +130,37 @@ groups:
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read journalctl -u factory-outcomes on lenovo for the gh error on that source, and raise --max-pages if it stopped at the page cap."
       - alert: FactoryReadyUnclaimed
-        expr: sum(factory_slots{job="node-exporter",state="free"}) > 0 and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"}) > 0
+        expr: sum(factory_free_slots{job="node-exporter",kind="implement"}) > 0 and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"}) > 0
         for: 15m
         labels:
           severity: warning
           team: shipping
           notify: improvements
         annotations:
-          summary: "{{ $value }} picker slots are free while an issue is labelled ready"
-          description: 'For 15 min a picker slot has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
-          query: 'sum(factory_slots{job="node-exporter",state="free"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
+          summary: "{{ $value }} picker slots that take an implement job are free while an issue is labelled ready"
+          description: 'For 15 min a picker slot that takes an implement job (not asus''s light-review dev1, #2624) has been free while an issue in herman, nixos-config or skills is labelled ready and factory-pick has not claimed it. Rule 7 WIP: {{ with query "count(count by (repo, pr) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"}))" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} merged PR(s) awaiting a live reading{{ range query "count by (host) (factory_pr_awaiting_live_timestamp_seconds{job=\"node-exporter\",host!=\"\"})" | sortByLabel "host" }}, {{ .Labels.host }} {{ .Value }}{{ end }}; at 2 by day or 1 at night the picker skips implement and fix. Read journalctl --user -u factory-pick on lenovo.'
+          query: 'sum(factory_free_slots{job="node-exporter",kind="implement"}) and on() sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"})'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryreadyunclaimed"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read journalctl --user -u factory-pick on lenovo; at the WIP limit, deploy and read live the host that holds the oldest awaiting row, else the picker should have claimed the ready issue."
+      - alert: FactoryQueueEmpty
+        expr: |
+          sum(factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable"}) == 0
+            and on () count(count by (repo) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills"})) == 3
+            and on () time() - max(factory_outcomes_last_run_timestamp_seconds{job="node-exporter"}) < 15 * 60
+        for: 15m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+          team: shipping
+          notify: owner
+        annotations:
+          summary: 'The factory has no work left: 0 ready, 0 running, 0 open PRs. {{ with query "sum(factory_state_items{job=\"node-exporter\",repo=~\"herman|nixos-config|skills\",state=\"hold\"})" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} issues are on hold.'
+          description: 'For 15 min no item in herman, nixos-config or skills has been ready, running, in review, in fix or mergeable, while factory-outcomes wrote all three repositories under 15 min ago. {{ with query "sum(factory_state_items{job=\"node-exporter\",repo=~\"herman|nixos-config|skills\",state=\"hold\"})" }}{{ with first . }}{{ .Value }}{{ end }}{{ else }}0{{ end }} issues are on hold. File or release work to restart the factory.'
+          query: 'sum by (state) (factory_state_items{job="node-exporter",repo=~"herman|nixos-config|skills",state=~"ready|running|review|fix|mergeable|hold"})'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryqueueempty"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Owner: file new work, or take an issue off hold, to restart the factory."
       - alert: FactoryStateUnassigned
         expr: |
           factory_state_unassigned_oldest_seconds{job="node-exporter",repo=~"herman|nixos-config|skills",state="ready"} > 15 * 60
@@ -184,7 +202,7 @@ groups:
           notify: improvements
         annotations:
           summary: "A heavy-lock waiter on {{ $labels.node }} has waited {{ $value | humanizeDuration }}"
-          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for /run/work-locks/heavy-work.lock{{ range printf "worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q} > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
+          description: 'For 5 min a process on {{ $labels.node }} has waited over 20 min for a heavy lane (/run/work-locks/heavy-work*.lock){{ range printf "max by (waiter) (worker_heavy_lock_wait_seconds{job=\"node-exporter\",node=%q}) > 1200" $labels.node | query | sortByLabel "waiter" }}, {{ .Labels.waiter }} {{ .Value | humanizeDuration }}{{ end }}: checks and reviews queue behind one build (30 to 80 min per grade on 27 Dec). Run lslocks on that host for the holder.'
           query: 'worker_heavy_lock_wait_seconds{job="node-exporter",node="{{ $labels.node }}"} or worker_heavy_lock_held{job="node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryheavylockwait"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
@@ -231,6 +249,19 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotstuck"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read the slot's worker_work_entries, then run worker-reset on that slot."
+      - alert: FactoryDeployBatchFailed
+        expr: node_sha:deploy_failed:count30m > 0
+        labels:
+          severity: warning
+          team: shipping
+          notify: coordinator
+        annotations:
+          summary: "The deploy of batch {{ $labels.sha }} to {{ $labels.node }} failed"
+          description: "In the last 30 min deploy-{{ $labels.node }}.service on lenovo recorded result=fail ({{ $labels.reason }}) for batch {{ $labels.sha }}: {{ $labels.node }} does not run it. Run journalctl -u deploy-{{ $labels.node }}.service -n 80 on lenovo for the failed step, fix it on main, then just deploy {{ $labels.node }}."
+          query: 'node_sha:deploy_failed:count30m{node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factorydeploybatchfailed"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the failed deploy unit's journal on lenovo, fix the cause on main, then run just deploy for that host."
       - alert: FactoryNoDelivery
         expr: |
           sum(factory_slots{job="node-exporter",state="busy"}) > 0
@@ -442,6 +473,21 @@ groups:
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryloopatbound"
           dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
           next_action: "Coordinator: read the item or slot that reached its bound and why its loop did not finish, then fix the cause before it is dispatched again."
+      - alert: FactorySlotItemMismatch
+        expr: |
+          (increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) > 0)
+            * on (job, instance, host, slot) group_left (launched, closed, start) factory_slot_item_mismatch_info{job="node-exporter"}
+        labels:
+          severity: warning
+          team: shipping
+          notify: improvements
+        annotations:
+          summary: "Slot {{ $labels.slot }} on {{ $labels.host }} closed another item than it launched"
+          description: "In 24 h the cycle of slot {{ $labels.slot }} on {{ $labels.host }} that started at {{ $labels.start }} was launched for {{ $labels.launched }} and closed on {{ $labels.closed }}: the slot worked or reported on an item the picker did not claim for it. Read the slot's claim, Done: and Freed: comments on both issues and its pane, then fix the dispatch or prompt that pointed it at the other item."
+          query: 'increase(factory_slot_item_mismatch_total{job="node-exporter"}[24h]) or factory_slot_item_mismatch_info{job="node-exporter"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#factoryslotitemmismatch"
+          dashboard_url: "https://grafana.sammasak.dev/d/factory-map"
+          next_action: "Coordinator: read the slot's claim, Done: and Freed: comments on both issues, then fix the dispatch or prompt that pointed it at the other item."
       - alert: LocalLaneRescueHigh
         expr: served_model:pi_ticket_local_reviewed:count7d / served_model:pi_ticket_local_tasks:count7d < 0.3 and on (served_model) served_model:pi_ticket_local_tasks:count7d >= 10
         for: 30m
@@ -472,9 +518,9 @@ groups:
       - record: factory:done_to_merge_seconds:p90_24h
         expr: quantile(0.9, (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400) - on (repo, pr) factory_pr_opened_timestamp_seconds{job="node-exporter"})
       - record: factory:merge_to_live_seconds:p50_24h
-        expr: quantile(0.5, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+        expr: quantile(0.5, min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) - on (repo, pr) (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400))
       - record: factory:merge_to_live_seconds:p90_24h
-        expr: quantile(0.9, (max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) - on (repo, pr) factory_pr_merged_timestamp_seconds{job="node-exporter"})
+        expr: quantile(0.9, min by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) - on (repo, pr) (factory_pr_merged_timestamp_seconds{job="node-exporter"} > time() - 86400))
       - record: factory:verified_deliveries:count24h
         expr: count(max by (repo, pr) (factory_pr_verified_live_timestamp_seconds{job="node-exporter"}) > time() - 86400) or vector(0)
       - record: factory:output_tokens_per_delivery:p50_24h

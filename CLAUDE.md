@@ -9,50 +9,13 @@ A NixOS + Home Manager configuration repository using **flake-parts**. Manages L
 ## Build & Deploy Commands
 
 ```bash
-# ── Verification: devenv tasks, also run by the git hooks. nixos:qa runs every gate; most
-#    gates also have their own nixos:* task, listed with descriptions in devenv.nix `tasks`. ──
-devenv tasks run nixos:qa           # lints, secrets-verify, the probe, then the tests; on asus the slowest tests run side by side
-just check-commit <40-hex sha> <check>...   # build checks.x86_64-linux.<check> of a pushed commit on acer (CHECK_BUILDER=msi-ms7758 by day) and post a check/<check> commit status each; exit 1 if any failed
-devenv tasks run nixos:workers-eval-test  # scripts/test-workers-eval.py; run it only so (needs caddy, nft on PATH), never as bare python
-# Hooks, the full gate, parity and the gate runner: docs/gate-and-deploy.md. The push runs lints only and owes
-# the full gate to `flake-check.timer` on acer; before merging a risky change, `just check-commit` its checks.
-
-nix fmt                             # nixfmt over every .nix file except the flake-modules/hosts.nix table; nixos:qa runs it
-                                    # in CI mode (nixos:fmt-check), so an unformatted file fails the gate
-
-# Or manually verify specific host:
-nix build .#nixosConfigurations.<hostname>.config.system.build.toplevel --no-link
-
-# QEMU proof (a package, not a check):
-nix build -L .#packages.x86_64-linux.rf-hwsim-dataplane
-
-# ── Deployment (switch is plain nixos-rebuild; build/diff use nh) ──
-just switch [HOST]            # Build and activate
-just build  [HOST]            # Build only
-just diff   [HOST]            # Build and print the package diff vs the running system
-
-# Deploy origin/main from lenovo: each host's deploy-HOST.service (its timer, or this recipe) runs deploy-rs (magic
-# rollback, as `deploy`); the units, their conditions and the Pis' first steps: docs/gate-and-deploy.md
-just deploy HOST              # sudo systemctl start --wait deploy-HOST.service; lenovo too (its timer: deployUnits.deployerCalendar); just switch writes no deploy record
-#   the nodes are flake-modules/hosts.nix's entries; a host with a power window (modules/core/fleet.nix) deploys only
-#   inside it
-just dry-activate HOST        # Same build and copy, then the units a switch would stop/restart/reload/start
-                              # and the closure diff vs the running system; activates nothing, and exits
-                              # non-zero when the dry activation fails (it reruns it: deploy-rs ignores the status)
-just role-vm-test [BREAK=1]   # QEMU boot of the runtime-host role (msi only); BREAK=1 must fail. The VM tests are
-                              # flake checks, so the gate boots them when their inputs change
+devenv tasks run nixos:qa                  # every gate; hooks, tasks, full gate and the rest: docs/gate-and-deploy.md
+just check-commit <40-hex sha> <check>...  # build checks.x86_64-linux.<check> of a pushed commit on acer, post check/<check>
+nix fmt                                    # nixfmt; nixos:qa fails an unformatted file
+just deploy HOST                           # start lenovo's deploy-HOST.service and wait for its result
+just dry-activate HOST                     # the units a switch would touch and the closure diff; activates nothing
 ```
-
-Current hosts: the entries of `flake-modules/hosts.nix` (black-pi is aarch64: evaluated but not built on x86 hosts; it
-builds through msi, so a deploy that builds runs only in msi's window; one whose closure is built runs without msi).
-naked-pi (Pi 3 `rf-lab` node) is retired (#1514): its SD card is kept, and reverting that PR and powering it on
-brings it back.
-`HOST` is the **flake attribute**, which for lenovo is not its hostname — the
-`host` variable at the top of the Justfile does that mapping, so `switch`, `build`, `diff` and `audit-candidate` need
-the argument only when targeting another machine; `deploy`, `dry-activate` and `checks` always need it.
-
-Host roles set by the owner (7 Dec, #1215): acer = hosted model sessions; msi = builds and checks with no model;
-asus = Paddock and Pi agents (#1209, #1210).
+`HOST` is the flake attribute, required by `deploy` and `dry-activate`; hosts are `flake-modules/hosts.nix`'s entries.
 
 ## Architecture
 
@@ -66,48 +29,8 @@ specialisations, module layout).
 
 ### Secrets
 
-SOPS-nix with age-based encryption. Config in `secrets/.sops.yaml`. Secrets decrypt at activation (every switch and boot) to `/run/secrets/`.
-
-Each consumer declares the `sops.secrets` it reads, next to its unit; `modules/core/sops.nix` sets the host-key age identity on any host that has a secret, and declares the nix access token. The Claude Code OAuth token: `modules/programs/cli/claude-code/oauth-token.nix` (`devTools` hosts) and the workers' anthropic egress. The Pi gateway key: `modules/programs/cli/pi/key.nix` (`pi` hosts), the workers' gateway egress and alert-finding. The ntfy publish token and its header: `homelab/failure-pages.nix`, on every host. The Cloudflare API token and Tailscale authkey: `acme.nix` and `tailscale.nix`. The OTLP token: `native-otel-relay.nix` on `nativeOtel` hosts.
-
-Secret scopes in `secrets/.sops.yaml`:
-
-| Path pattern | Recipients | Purpose |
-|--------------|-----------|---------|
-| `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
-| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
-| `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
-| `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key, the Grafana OIDC pair and the Google sign-in client (`google_oauth_client_id`, `google_oauth_client_secret`, read by the `google` source blueprint; without both keys the blueprint is left out, docs/adr/0106-authentik-google-sign-in.md). Authentik stores the Grafana and Google client secrets in its database, so they are also in acer's nightly dumps and lenovo's off-host copy |
-| `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
-| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift | ACME DNS token (lenovo, and acer's Caddy) |
-| `homelab/tailscale.yaml` | Personal + lenovo | Tailscale authkey |
-| `homelab/ntfy.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | ntfy's publish token for the fleet topics |
-| `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
-| `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
-| `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
-| `homelab/brave-search.yaml` | Personal + acer-swift | the owner's Brave Search API key for the assistant's SearXNG braveapi engine (`modules/homelab/assistant-search.nix`), rendered into a root-only environment file searx-init substitutes into SearXNG's runtime settings; the owner creates it with `just rotate-secret brave-search`, and without it acer declares no braveapi engine and no secret |
-| `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
-| `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
-| `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
-| `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
-| `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
-| `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
-| `github/egress.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
-| `github/assistant-read.yaml` | Personal + acer-swift | the owner's fine-grained read-only GitHub token (Contents, Issues, Pull requests, Metadata) for the assistant's GitHub tool server (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; the owner creates it with `just rotate-secret github-assistant`, and without it acer declares no GitHub server |
-| `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
-
-No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
-fails any recipient that is not the personal key, a fleet host key or naked-pi's (kept for its SD card). A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
-recipient revokes nothing already in git history, only rotating the secret does.
-
-The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Brave Search API key (`brave-search`),
-whose first run creates its file with `sops encrypt` under its creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
-(`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
-`sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
-with no cable drops off the LAN from the router change until it reads the new PSK.
-
-The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
+SOPS-nix with age: creation rules and recipients in `secrets/.sops.yaml`, decrypted at activation to `/run/secrets/`; never print a secret.
+Consumers, the secret scopes table, the recipient policy and rotation: `docs/ssh-host-keys.md`, Secret scopes.
 
 ### Claude Code
 
@@ -222,7 +145,10 @@ commands (shlex: a line plus each `;`, `&&`, `||`) in every `.py` and `.sh` file
 or `python` shebang, wherever it moves, and in `.nix` files
 (`nix-instantiate --parse`, strings stripped) the `writeShellScript`, `writeShellApplication` and `extendModules` names (a
 seeded negative that re-evaluates a whole host, #2433: evaluate the module alone with `lib.evalModules`) and `Exec*`
-values running `sh -c` or `bash -c`. Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
+values running `sh -c` or `bash -c`, `textfile-writer`, the `os.replace` calls (the name `os` only) of a Python file with a
+`# HELP ` or `# TYPE ` str constant (a hand-rolled Prometheus textfile writer, #2437), plus a failed-assertion filter
+(`!a.assertion`) outside `modules/core/checks.nix` (use its `failedAssertions`) and a `hasInfix` name in `flake-modules/`
+(match facts, not message text; #2435). Tests (test-*, test_*, tests/) are counted apart and not held, except one renamed
 from a non-test, and one new or grown in a diff where held glue of its language shrank (a move into a test; its exception's category is `python-test` or `shell-test`); a held
 file renamed to a name it no longer reads fails; totals split by top-level directory (`scripts/`
 build tooling, `pkgs/` and `modules/` application code). An exception is a row in the file's own row file,

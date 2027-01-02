@@ -4,7 +4,9 @@ so a weekly reset is spent in time. The windows come from the file the Claude Co
 object). The owner resets only weekly limits and has no Codex reset left: a 5-hour window is logged, never paged, and
 Codex is not read. A window is paged once per reset: the state file keeps the resets_at last paged for each window
 until it passes, and a reading pages again only when its resets_at is over DRIFT seconds later, a new window rather
-than the same one reported a little differently. Each run logs what it read, or why it read nothing."""
+than the same one reported a little differently. Each run logs what it read, or why it read nothing. With --prom it
+also writes the windows as a node-exporter textfile for the factory-limits dashboard: a window whose reading failed has
+no series, never a zero. --list prints the metric names it can write."""
 import argparse
 import json
 import math
@@ -13,12 +15,20 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from prom_textfile import label, write
+
 THRESHOLD = 95.0
 CEILING = 100.0
 DRIFT = 600
 LAST_RESET = 2**32
 CLAUDE_WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
 PAGED = "seven_day"
+METRICS = {
+    "claude_plan_reading_up": "1 when the statusline's rate-limits.json was read as a JSON object, else 0.",
+    "claude_plan_reading_timestamp_seconds": "When the statusline last wrote rate-limits.json; absent when it is missing.",
+    "claude_plan_used_ratio": "How much of the Claude plan's window is used, 0 to 1, as the statusline last read it.",
+    "claude_plan_resets_at_timestamp_seconds": "When the Claude plan's window resets, as the statusline last read it.",
+}
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,28 @@ def reading(path: Path, windows: list[Window] | str, now: int) -> str:
     return f"usage-reset-pages: Claude {found or 'no window'} ({path.name} {age})"
 
 
+def render(path: Path, windows: list[Window] | str) -> str:
+    try:
+        mtime: int | None = int(path.stat().st_mtime)
+    except OSError:
+        mtime = None
+    found = windows if isinstance(windows, list) else []
+    values = {
+        "claude_plan_reading_up": [f"claude_plan_reading_up {int(isinstance(windows, list))}"],
+        "claude_plan_reading_timestamp_seconds": [] if mtime is None else [
+            f"claude_plan_reading_timestamp_seconds {mtime}"],
+        "claude_plan_used_ratio": [f'claude_plan_used_ratio{{window="{label(w.key)}"}} {w.used / 100:g}'
+                                   for w in found],
+        "claude_plan_resets_at_timestamp_seconds": [
+            f'claude_plan_resets_at_timestamp_seconds{{window="{label(w.key)}"}} {w.resets_at}'
+            for w in found],
+    }
+    out = []
+    for metric, help_text in METRICS.items():
+        out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge", *values[metric]]
+    return "\n".join(out) + "\n"
+
+
 def due(windows: list[Window], sent: dict[str, int], now: int) -> list[Window]:
     return [w for w in windows if w.key == PAGED and THRESHOLD <= w.used < CEILING
             and w.resets_at > max(now, sent.get(w.key, 0) + DRIFT)]
@@ -126,10 +158,17 @@ def save(path: Path, state: dict[str, int]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--claude", type=Path, required=True)
-    parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--url", required=True)
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--claude", type=Path)
+    parser.add_argument("--state", type=Path)
+    parser.add_argument("--url")
+    parser.add_argument("--prom")
     args = parser.parse_args()
+    if args.list:
+        print("\n".join(METRICS))
+        return 0
+    if not args.claude or not args.state or not args.url:
+        parser.error("--claude, --state and --url are required")
     now = int(time.time())
     sent = {k: v for k, v in load(args.state).items() if v > now}
     windows = claude(args.claude)
@@ -146,6 +185,8 @@ def main() -> int:
                       file=sys.stderr)
     finally:
         save(args.state, sent)
+        if args.prom:
+            write(args.prom, render(args.claude, windows))
     return 1 if failed else 0
 
 

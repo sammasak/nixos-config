@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""scripts/lint_ratchet.py glue in a scratch repo: its totals, a statement
+"""scripts/lint_ratchet.py glue in a scratch repo: its totals (the row files' rows and ceilings too), a red pass's closing line
+(the replacement before the allow row), a statement
 more on one line, the same shell commands joined, a renamed file that grows, one moved out of scripts/, one renamed
 to a test, an extensionless or an unread name, the grown renames git sees as delete plus add (to a test name, to an
 extensionless one) and a split into a test (#1153), a new extensionless script, shebangs, a new file and a test, a
-Nix writer, an extendModules call (new, in a string, held to its base, a row) and an inline-shell Exec with flags,
+Nix writer, an extendModules call (new, in a string, held to its base, a row), a check redefining the failed-assertion
+filter with a hasInfix match (outside modules/core/checks.nix, outside flake-modules/, in a string, a row), an
+inline-shell Exec with flags, a new exporter with its own textfile writer (#2437: held to its base, a row, a test,
+no exposition, one in a comment),
 exceptions (at and over the ceiling, malformed, citing an ADR, staged or not, a line main dropped coming back,
 increment rows), a syntax error, a union merge of two PRs' monitoring.md bullets, and row files kept off the union (a row main rewords or drops against an appended row conflicts)."""
 
@@ -45,6 +49,12 @@ def lint(repo: pathlib.Path, *args: str, staged: bool = False, env: dict[str, st
 
 WRITER = '{ pkgs, ... }:\n{\n  a = pkgs.writeShellScript "a" "echo writeShellApplication";\n}\n'
 EXTEND = '{ h, ... }:\n{\n  c = (h.extendModules { modules = [ ]; }).config;\n}\n'
+FAILING = ('{ lib, c, ... }:\nrec {\n  failing = c: map (a: a.message) (lib.filter (a: !a.assertion) c.assertions);\n'
+           '  any = lib.any (x: ! x.assertion) c.assertions;\n  ok = lib.any (lib.hasInfix "x") (failing c) && "lib.hasInfix !a.assertion" != "";\n'
+           '  b = ! c.assertions;\n  d = lib.hasInfixFoo;\n}\n')
+PROM = ('import os\n\n\ndef write(path, text, a):\n    with open(f"{path}.tmp", "w") as f:\n'
+        '        f.write(f"# HELP x_up Up.\\nx_up 1\\n")\n    os.chmod(path, 0o644)\n    a.os.replace(path, "b")\n'
+        '    text.replace("a", "b")\n    os.replace(f"{path}.tmp", path)\n')
 EXEC = '{ pkgs, ... }:\n{\n  ExecStart = "${pkgs.bash}/bin/bash -c \'true; x\'";\n  ExecStop = "true";\n}\n'
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +120,10 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "scripts/a.py: python 3, 2 at" in r.stderr,
            f"glue, a statement more on one line: {r.returncode} {r.stderr}")
+    closing = r.stderr.splitlines()[-1] if r.stderr else ""
+    expect(r.returncode == 1 and -1 < closing.find("an upstream option, a typed option, a systemd or Linux primitive, or nothing")
+           < closing.find("exception that needs an issue: a scripts/glue-ratchet/<path>.allow row"),
+           f"glue, a red pass names the replacement in the deglue order before the allow row: {closing}")
     reset()
     (repo / "scripts" / "a.py").write_text("x = 1\n")
     (repo / "scripts" / "a.sh").write_text("echo a && echo b\n")
@@ -187,6 +201,28 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 0, f"glue, an exception for a moved test: {r.returncode} {r.stderr}")
     reset()
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\nz = 3\n")
+    rows("scripts/test-d.py", "python-test\t2\t#1953\twhen test-d.py goes\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "python-test ceiling 2 below 3 now: raise it to 3" in r.stderr,
+           f"glue, a row below the file's count now, #1885's 506 at 508: {r.returncode} {r.stderr}")
+    r = glue(staged=True)
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\n")
+    r = glue(staged=True)
+    expect(r.returncode == 1 and "ceiling 2 below 3 now" in r.stderr,
+           f"glue, the hook on a row below the staged count, not the working tree's: {r.returncode} {r.stderr}")
+    rows("scripts/test-d.py", "python-test\t3\t#1953\twhen test-d.py goes\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a row at the file's count now: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "test-d at its row")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "scripts" / "test-d.py").write_text("x = 1\ny = 2\nz = 3\nq = 4\n")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a test grown past a row as main has it, not held: {r.returncode} {r.stderr}")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    reset()
     (repo / "scripts" / "a.py").write_text("x = 1\n")
     (repo / "scripts" / "test-b.sh").write_text("echo b\n")
     (repo / "scripts" / "test-c.py").write_text("x = 1\n")
@@ -259,6 +295,60 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "reset", "-q", "--hard", "HEAD~1")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     reset()
+    (repo / "flake-modules").mkdir()
+    (repo / "flake-modules" / "y-check.nix").write_text(FAILING)
+    (repo / "modules" / "core").mkdir(parents=True)
+    (repo / "modules" / "core" / "checks.nix").write_text(FAILING)
+    (repo / "y.nix").write_text(FAILING.replace("!a.assertion)", "a.assertion)").replace("! x.", "x."))
+    (repo / "modules" / "x.nix").write_text(FAILING)
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "flake-modules/y-check.nix: assertion-filter 2, 0 at" in r.stderr
+           and "flake-modules/y-check.nix: hasInfix 1, 0 at" in r.stderr
+           and "modules/x.nix: assertion-filter 2, 0 at" in r.stderr and "modules/x.nix: hasInfix" not in r.stderr
+           and "checks.nix" not in r.stderr and " y.nix" not in r.stderr and "lint-ratchet glue: 3 problem(s)" in r.stderr,
+           f"glue, a check redefining failing, a filter outside flake-modules, the shared helper, hasInfix outside "
+           f"flake-modules, names that only start with the counted ones: {r.returncode} {r.stderr}")
+    rows("modules/x.nix", "assertion-filter\t2\t#2435\twhen it uses failedAssertions\n")
+    rows("flake-modules/y-check.nix", "assertion-filter\t2\t#2435\twhen it uses failedAssertions\n"
+         "hasInfix\t1\t#2435\twhen it reads facts\n")
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, assertion-filter and hasInfix rows up to their counts: {r.returncode} {r.stderr}")
+    reset()
+    python_row = "python\t9\t#2437\twhen the exporter goes\n"
+    (repo / "scripts" / "x-metrics.py").write_text(PROM)
+    (repo / "scripts" / "test-x-metrics.py").write_text(PROM)
+    (repo / "scripts" / "w-metrics.py").write_text(PROM.replace("# HELP x_up Up.", "# TYPE x_up gauge"))
+    (repo / "scripts" / "y.py").write_text(PROM.replace("# HELP x_up Up.", "x_up 1"))
+    (repo / "scripts" / "z.py").write_text("# HELP x_up Up.\n" + PROM.replace("# HELP", ""))
+    for name in ("x-metrics.py", "w-metrics.py", "y.py", "z.py"):
+        rows(f"scripts/{name}", python_row)
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 1 and "scripts/x-metrics.py: textfile-writer 1, 0 at" in r.stderr
+           and "scripts/w-metrics.py: textfile-writer 1, 0 at" in r.stderr
+           and "lint-ratchet glue: 2 problem(s)" in r.stderr,
+           f"glue, a new exporter with its own textfile writer is refused, alone: {r.returncode} {r.stderr}")
+    writer_row = "textfile-writer\t1\t#2437\twhen it writes through the shared module\n"
+    rows("scripts/x-metrics.py", python_row + writer_row)
+    rows("scripts/w-metrics.py", python_row + writer_row)
+    git(repo, "add", ".")
+    r = glue()
+    expect(r.returncode == 0, f"glue, a textfile-writer row up to its count: {r.returncode} {r.stderr}")
+    git(repo, "commit", "-qm", "an exporter")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "scripts" / "x-metrics.py").write_text(PROM + "\n")
+    r = glue()
+    expect(r.returncode == 0 and "totals scripts-textfile-writer: 2" in r.stdout,
+           f"glue, an exporter kept at its base count: {r.returncode} {r.stdout} {r.stderr}")
+    (repo / "scripts" / "x-metrics.py").write_text(PROM + '    os.replace(path, f"{path}.old")\n')
+    r = glue()
+    expect(r.returncode == 1 and "scripts/x-metrics.py: textfile-writer 2, 1 at" in r.stderr,
+           f"glue, a second os.replace over the base and its row: {r.returncode} {r.stderr}")
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    reset()
     (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\nz = 3\n")
     allow = rows("scripts/a.py", "python\t3\t#1116\twhen a.py goes\n")
     r = glue()
@@ -267,7 +357,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = glue()
     expect(r.returncode == 1 and "python 3, 2 at" in r.stderr and "at or below 2" in r.stderr
            and "not in" in r.stderr
-           and "reduce the file, or add a" in r.stderr, f"glue, over the exception: {r.stderr}")
+           and "allow row with its category" in r.stderr, f"glue, over the exception: {r.stderr}")
     allow.write_text("python\t4\t#1116\twhen a.py goes\n")
     r = glue()
     expect(r.returncode == 0, f"glue, a ceiling above the count stands: {r.returncode} {r.stderr}")
@@ -415,6 +505,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "scripts" / "a.py").write_text("".join(big.splitlines(True)[:639]))
     r = glue()
     expect(r.returncode == 0, f"glue, 639 at 617+18+4: {r.returncode} {r.stderr}")
+    rows("scripts/a.sh", "shell\t9\t#4\tw\n")
+    r = glue()
+    expect(r.returncode == 0 and "totals allow-rows: 2\n" in r.stdout and "totals allow-ceiling: 648\n" in r.stdout,
+           f"glue totals, the row files' rows and ceilings 617+18+4 and 9: {r.returncode} {r.stdout} {r.stderr}")
     allow.write_text("python\t617\t#1\tx\npython\t620\t#2\ty\n")
     r = glue()
     expect(r.returncode == 2 and "listed twice" in r.stderr, f"glue, two base rows: {r.returncode} {r.stderr}")
@@ -493,7 +587,7 @@ if wrappers:
             expect(bool(ready) and holder.stdout.readline() == "held\n", "heavy lock: the holder took it within 30 s")
             plain = subprocess.run(["nix-instantiate", "--parse", "w.nix"], cwd=repo, capture_output=True, text=True,
                                    env=held, timeout=60)
-            expect(plain.returncode == 75, f"heavy lock: a plain parse waits on the held lock: {plain.returncode}")
+            expect(plain.returncode == 0, f"heavy lock: a plain parse is no heavy job and runs while the lock is held (#2226): {plain.returncode}")
             r = subprocess.run([sys.executable, "scripts/lint_ratchet.py", "glue", "w.nix"], cwd=repo,
                                capture_output=True, text=True, env=held, timeout=60)
             expect(r.returncode == 0 and "1 changed file(s) checked" in r.stdout, f"heavy lock: the ratchet's parse runs while another process holds the lock: "

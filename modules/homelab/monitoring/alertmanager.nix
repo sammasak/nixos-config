@@ -5,6 +5,7 @@ let
     ntfy
     pageUrl
     improvementsUrl
+    coordinatorUrl
     ;
   hostOff = [ "alertname = HostExpectedOff" ];
   bySeverity =
@@ -126,8 +127,24 @@ in
               matchers = [ ''severity = "info"'' ];
             }
             {
+              receiver = "ntfy-coordinator";
+              matchers = [ ''notify = "coordinator"'' ];
+              group_by = [
+                "alertname"
+                "node"
+                "sha"
+              ];
+            }
+            {
               receiver = "ntfy-improvements";
               matchers = [ ''notify = "improvements"'' ];
+            }
+            {
+              receiver = "ntfy-owner";
+              matchers = [ ''notify = "owner"'' ];
+              group_by = [ "alertname" ];
+              repeat_interval = "120h";
+              mute_time_intervals = [ "night" ];
             }
             {
               receiver = "ntfy";
@@ -165,6 +182,8 @@ in
           { name = "null"; }
           (ntfyReceiver "ntfy" pageUrl)
           (ntfyReceiver "ntfy-improvements" improvementsUrl)
+          (ntfyReceiver "ntfy-coordinator" coordinatorUrl)
+          (ntfyReceiver "ntfy-owner" "${ntfy.url}/homelab-owner")
         ];
         inhibit_rules = [
           {

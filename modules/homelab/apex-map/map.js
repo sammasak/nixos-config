@@ -1,10 +1,11 @@
-import { matches, plannedOn } from "./plan.js";
+import { afterSignIn, matches, plannedOn } from "./plan.js";
 
 const now = new Date();
 const days = (list) => list.split(",").map(Number);
 for (const host of document.querySelectorAll("[data-wake]")) {
+  const wakeDays = host.dataset.wakeDays.split(";");
   const on = plannedOn(
-    { days: days(host.dataset.wakeDays), time: host.dataset.wake },
+    host.dataset.wake.split(";").map((time, i) => ({ days: days(wakeDays[i]), time })),
     { days: days(host.dataset.offDays), time: host.dataset.off },
     now,
   );
@@ -43,3 +44,15 @@ addEventListener("keydown", (event) => {
     query.focus();
   }
 });
+
+const [first, ...rest] = document.querySelectorAll(".live iframe");
+if (first) {
+  afterSignIn(first, rest, () =>
+    new Promise((done) => {
+      const probe = new Image();
+      probe.onload = () => done(true);
+      probe.onerror = () => done(false);
+      probe.src = new URL("/signed-in.svg", first.src).href;
+    }),
+  );
+}
