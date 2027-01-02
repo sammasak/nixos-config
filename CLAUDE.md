@@ -66,48 +66,8 @@ specialisations, module layout).
 
 ### Secrets
 
-SOPS-nix with age-based encryption. Config in `secrets/.sops.yaml`. Secrets decrypt at activation (every switch and boot) to `/run/secrets/`.
-
-Each consumer declares the `sops.secrets` it reads, next to its unit; `modules/core/sops.nix` sets the host-key age identity on any host that has a secret, and declares the nix access token. The Claude Code OAuth token: `modules/programs/cli/claude-code/oauth-token.nix` (`devTools` hosts) and the workers' anthropic egress. The Pi gateway key: `modules/programs/cli/pi/key.nix` (`pi` hosts), the workers' gateway egress and alert-finding. The ntfy publish token and its header: `homelab/failure-pages.nix`, on every host. The Cloudflare API token and Tailscale authkey: `acme.nix` and `tailscale.nix`. The OTLP token: `native-otel-relay.nix` on `nativeOtel` hosts.
-
-Secret scopes in `secrets/.sops.yaml`:
-
-| Path pattern | Recipients | Purpose |
-|--------------|-----------|---------|
-| `homelab/nix-signing-key.yaml` | Personal + lenovo | deploy-rs closure-signing private key (workers trust the public half) |
-| `homelab/wifi.yaml` | Personal + lenovo, acer-swift, black-pi, naked-pi (msi is wired) | Home Wi-Fi PSK |
-| `homelab/llm-gateway.yaml` | Personal + acer-swift | llm-gateway's provider and project keys |
-| `homelab/authentik.yaml` | Personal + acer-swift | Authentik's secret key, the Grafana OIDC pair and the Google sign-in client (`google_oauth_client_id`, `google_oauth_client_secret`, read by the `google` source blueprint; without both keys the blueprint is left out, docs/adr/0106-authentik-google-sign-in.md). Authentik stores the Grafana and Google client secrets in its database, so they are also in acer's nightly dumps and lenovo's off-host copy |
-| `homelab/grafana.yaml` | Personal + black-pi | Grafana's admin, OIDC client and secret key |
-| `homelab/cloudflare.yaml` | Personal + lenovo, acer-swift | ACME DNS token (lenovo, and acer's Caddy) |
-| `homelab/tailscale.yaml` | Personal + lenovo | Tailscale authkey |
-| `homelab/ntfy.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | ntfy's publish token for the fleet topics |
-| `homelab/ntfy-publisher.yaml` | Personal + lenovo | the bcrypt hash of ntfy's fleet-publisher user |
-| `homelab/ntfy-owner.yaml` | Personal + lenovo | the owner's ntfy login: password (read with the personal key), its hash and a personal access token |
-| `homelab/assistant.yaml` | Personal + acer-swift | Open WebUI's OIDC client secret (Authentik's open-webui provider reads it) and session key, rendered into assistant.service's environment file by `modules/homelab/assistant-secrets.nix` |
-| `homelab/brave-search.yaml` | Personal + acer-swift | the owner's Brave Search API key for the assistant's SearXNG braveapi engine (`modules/homelab/assistant-search.nix`), rendered into a root-only environment file searx-init substitutes into SearXNG's runtime settings; the owner creates it with `just rotate-secret brave-search`, and without it acer declares no braveapi engine and no secret |
-| `homelab/*.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m, black-pi | GitHub access token |
-| `claude/llm-cloud.yaml` | Personal | factum `dev/cloud-env.sh` cloud keys. Pi holds no provider key (llm-gateway), see `docs/pi.md` |
-| `claude/oauth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | Claude OAuth token |
-| `claude/native-otlp-auth.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | OTLP auth |
-| `claude/coordinator-login.yaml` | Personal | the coordinator agent's own Authentik login for checks; no host reads it |
-| `github/bot.yaml` | Personal + lenovo, acer-swift | the GitHub bot token (#1524), encrypted ahead of its consumer: no host declares it yet |
-| `github/egress.yaml` | Personal + lenovo, acer-swift, msi-ms7758, asus-b460m | the owner's GitHub token and its basic-auth form, which each slot host's proxy signs GitHub calls with (`sam.workers.ghTokenFile`, #2090), its only source: the owner creates the file, and a slot host fails its evaluation without it |
-| `github/assistant-read.yaml` | Personal + acer-swift | the GitHub token for the assistant's GitHub tool server, today a copy of `github/egress.yaml`'s `token` (the owner's OAuth token, scopes gist, read:org, repo: a recorded shortcut, held to reads by the server's pinned `--read-only` arguments alone, and stale once that token is rotated), to be replaced by the owner's fine-grained read-only token (Contents, Issues, Pull requests, Metadata) (`modules/homelab/assistant-github.nix`), rendered into a root-only mcp-proxy config the unit loads as a credential; which the owner sets with `just rotate-secret github-assistant`; without the file acer declares no GitHub server |
-| `claude/*.yaml` | Personal + lenovo, acer-swift | Pi's gateway key |
-
-No user key is a recipient: acer's `lukas` key was dropped (#1514 O1), and `checks.x86_64-linux.ssh-known-hosts`
-fails any recipient that is not the personal key, a fleet host key or naked-pi's (kept for its SD card). A fleet host is a recipient only of files it declares a secret from (`checks.x86_64-linux.ssh-known-hosts`); trimming a
-recipient revokes nothing already in git history, only rotating the secret does.
-
-The five login-bound values (Claude OAuth token, Cloudflare API token, the GitHub nix access token, Tailscale authkey,
-Wi-Fi PSK), the assistant's read-only GitHub token (`github-assistant`) and its Brave Search API key (`brave-search`),
-whose first run creates its file with `sops encrypt` under its creation rule, rotate from a phone with `ssh -t lenovo 'cd ~/nixos-config && just rotate-secret NAME'`
-(`scripts/rotate-secret.py`): it prints and pages the login link to homelab-owner, reads the value hidden, sets it with
-`sops set --value-file` and reads it back; then commit, deploy the file's hosts and revoke the old value. A Wi-Fi host
-with no cable drops off the LAN from the router change until it reads the new PSK.
-
-The `CLAUDE_CODE_OAUTH_TOKEN` is decrypted to `/run/secrets/claude_oauth_token` and exported in fish shell init via `modules/programs/cli/claude-code/mcp.nix`.
+SOPS-nix with age: creation rules and recipients in `secrets/.sops.yaml`, decrypted at activation to `/run/secrets/`; never print a secret.
+Consumers, the secret scopes table, the recipient policy and rotation: `docs/ssh-host-keys.md`, Secret scopes.
 
 ### Claude Code
 
