@@ -546,7 +546,9 @@ def opened(windows: list[str], now: datetime) -> float | None:
     for window in windows:
         alts = []
         for alt in window.split("|"):
-            days, first, last, minute = re.fullmatch(CALENDAR, alt).groups()
+            if not (m := re.fullmatch(CALENDAR, alt)):
+                continue
+            days, first, last, minute = m.groups()
             hi = 23 if first == "*" else int(last or first)
             start = local.replace(hour=0 if first == "*" else int(first), minute=int(minute), second=0, microsecond=0)
             if (days == "*-*-*" or any(DAYS.index(d[:3]) <= local.weekday() <= DAYS.index(d[-3:])
