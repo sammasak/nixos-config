@@ -1,0 +1,101 @@
+AlertmanagerClusterCrashlooping | no panel: 0.5 share of restarting instances
+AlertmanagerFailedReload | no level: a failed reload
+AlertmanagerFailedToSendAlerts | pending #2716: 0.01 failed share; monitoring-stack's Webhook notifications to ntfy
+AppDown | no level: a probe failed
+BackupCollectorStale | pending #2716: 900 s; edge's Backup metadata collector age
+BackupNeverRecorded | no level: metadata missing
+BackupStale | pending #2716: 36 h; edge's Age of last successful backup completion
+CertificateExpiringSoon | pending #2716: 14 d; edge's TLS certificate days left
+ClaudeCompactionLoop | pending #2717: 5 an hour; agent-harness graphs compactions per day
+DeployUnitStuck | no level: a unit in state activating
+DnsDown | no level: AdGuard not answering
+DnsStatsStale | pending #2716: 300 s; dns's Statistics last written
+FactoryBranchWithoutPr | no panel: 30 min branch without a PR
+FactoryCanScaleUp | no level: a verdict series equal to 1
+FactoryCanaryHeldOverBound | no level: relative bound, 3 x the merges
+FactoryDeployBatchFailed | no level: a failed deploy batch
+FactoryDeployRetryOverBound | no level: relative bound, 2 x the merges
+FactoryFixRoundsOverBound | no level: relative bound, 3 x another transition counter
+FactoryFleetSkew | no level: more than one deployed sha
+FactoryHoldReleasedOverBound | no level: relative bound, 3 x another transition counter
+FactoryImplementOverBound | no level: relative bound, 3 x another transition counter
+FactoryImprovementHeldOverBound | no level: relative bound, 3 x the improvements filed
+FactoryLiveUnknownOverBound | no level: relative bound, 3 x the merges
+FactoryLoopAtBound | no level: an event count above 0
+FactoryMapSeriesAbsent | no level: absent series
+FactoryMergeableReviewOverBound | no level: relative bound, 3 x another transition counter
+FactoryNoDelivery | no level: deliveries not rising against their own 10 min minimum
+FactoryNotLiveOnHost | no panel: 2 h deployed and not live; dark-factory counts the merges, not their age
+FactoryOutcomesIncomplete | no level: a source failed or truncated
+FactoryOutcomesStale | pending #2718: 20 min; the Data age tiles of factory-limits, factory-map and home
+FactoryOverCommitted | no level: a boolean recording
+FactoryPickPastDeadline | no panel: 2 ticks past deadline in a row
+FactoryPickStale | no panel: 10 min since the picker's last success
+FactoryPinBehind | pending #2718: 3 d; factory-map shows it in a table column
+FactoryPrReadyToMerge | no panel: 15 min ready; factory-work-item lists it in a table
+FactoryProofOverBound | no level: relative bound, 3 x another transition counter
+FactoryQueueEmpty | no level: no work item in any state
+FactoryReadyUnclaimed | no level: free slots and ready items both above 0
+FactoryReviewClosedOverBound | no level: relative bound, 2 x another transition counter
+FactorySlotItemMismatch | no level: an event count above 0
+FactorySlotOffOverBound | no level: relative bound, the slot count
+FactorySlotStuck | no level: a slot in state stuck
+FactoryStateOverLimit | own limits: per state from pkgs/factory-machine/table.json, drawn by factory-limits
+FactoryStateUnassigned | pending #2718: 15 min unassigned; factory-map's Ready, slot free tile filters at 30 min
+FactoryUnlinkedPr | no level: an event count above 0
+FlakeCheckHostDeferred | no level: a deferred host
+FlakeCheckRed | no level: a red gate
+FlakeCheckStuck | no level: a unit in state activating
+FlakeCheckTimerSilent | no panel: 18 h since the flake-check timer fired
+ForkBehindUpstream | no panel: 14 d since a fork's last sync
+GpuTelemetryDown | no level: a target down
+GpuThermalThrottling | no level: a throttle flag equal to 1
+HerdrMetricsStale | no panel: 300 s old herdr.prom
+HerdrPaneIdle | no panel: 900 s and 7200 s idle panes
+HostBehindMain | pending #2716: shipping-policy.json maxHours; the shipping page
+HostExpectedOff | no level: a host off as planned
+InsideNameDown | no level: a probe failed
+InsideNamePublic | no level: any public answer
+JournalEntriesDropped | no level: an event count above 0
+JournalMetricsStale | pending #2716: 180 s; loki-ingestion's Host-journal counter collection age
+LLMGatewayDown | no level: a target down or absent
+LLMGatewayFreeFloorLow | pending #2717: 0.1; llm-gateway's Free quota left today
+LocalLaneRescueHigh | no panel: 0.3 reviewed share of local Pi tickets
+LokiIngesterDown | no level: absent series or a target down
+NixpkgsLockStale | no panel: 21 d old nixpkgs lock
+NodeChronicNotReady | no level: a sleeping target down outside its plan
+NodeClockNotSynchronising | no panel: 16 s max error; hosts' Clock shows the offset
+NodeCpuThrottlingHigh | no level: relative bound, twice the 7 d mean plus 10, which hosts draws as a series
+NodeExporterDown | no level: a target down
+NodeFanStuck | no level: a fan at 0 rpm
+NodeFilesystemAlmostOutOfFiles | no panel: 5 % and 3 % inodes free
+NodeFilesystemFilesFillingUp | no panel: 40 % and 20 % inodes free
+NodeHighNumberConntrackEntriesUsed | no panel: 0.75 conntrack share
+NodeMemoryAvailableLow | no panel: 1.5 GB available; hosts graphs memory used in percent
+NodeMemoryStalled | no panel: 0.5 memory pressure; factory-limits shows it in a table
+NodeMemoryThrottled | no panel: 0.8 memory pressure; factory-limits shows it in a table
+NodeNetworkInterfaceFlapping | no panel: 2 link changes
+NodeNetworkReceiveErrs | no panel: 0.01 error share
+NodeNetworkTransmitErrs | no panel: 0.01 error share
+NodeOOMKill | no level: an event count above 0
+NodeSystemSaturation | no panel: 2 x cores of load1; hosts shows load5
+NodeSystemdCollectorFailed | no level: a failed collector
+NodeSystemdUnitFailed | no level: a failed unit
+NodeTextFileCollectorScrapeError | no level: a scrape error
+OtlpLogsDropped | no level: an event count above 0
+OtlpMetricsDropped | no level: an event count above 0
+OtlpSessionSumDropped | no level: an event count above 0
+OtlpWritesRejected | no level: an event count above 0
+PaddockDecodeSlow | no level: relative bound, 1.3 x the stable arm's 7 d p50, which llm draws as a series
+PrometheusBadConfig | no level: a failed reload
+PrometheusErrorSendingAlertsToAnyAlertmanager | pending #2716: 1 % errors; monitoring-stack's Alerts not delivered to Alertmanager
+PrometheusMissingRuleEvaluations | no level: an event count above 0
+PrometheusNotIngestingSamples | no level: no samples appended
+PrometheusRuleFailures | no level: an event count above 0
+PrometheusScrapeSampleLimitHit | no level: an event count above 0
+PrometheusTSDBCompactionsFailing | no level: an event count above 0
+PrometheusTSDBReloadsFailing | no level: an event count above 0
+RootFilesystemLow | no panel: 3 GiB free; hosts graphs the root filesystem in percent
+TargetDown | no panel: 10 % of a job's targets down
+Watchdog | no level: always firing
+factory-map.json: 7 Ready, slot free: FactoryReviewUnclaimed | no level: graphs the ready queue; the 20 min limit is for review

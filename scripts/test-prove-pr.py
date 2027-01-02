@@ -927,7 +927,8 @@ with tempfile.TemporaryDirectory() as t:
     nix_runs, defs = tmp / "nix-test-runs", tmp / "defs.json"
     owners = {"x-check": ["foo", "bar"], "baz-vm-check": ["baz"], "gen-check": ["gen-a", "gen-b", "baz"],
               "tool-check": ["tool", "kit"], "fx-check": ["fx", "fy"], "tokens-check": ["tokens", "other"], "monitoring-check": ["monitoring-rules-tests"],
-              "grafana-dashboards-check": ["grafana-dashboards", "grafana-workers", "grafana-dashboard-removal"]}
+              "grafana-dashboards-check": ["grafana-dashboards", "grafana-workers", "grafana-dashboard-removal",
+                                           "grafana-alert-limits"]}
 
     def defs_of(owned: dict[str, list[str]]) -> str:
         return json.dumps([{"file": f"/nix/store/x-source/flake-modules/{k}.nix, via option perSystem", "names": v}
@@ -1160,7 +1161,8 @@ with tempfile.TemporaryDirectory() as t:
     check("a pkgs/<name>/ source rebuilds every check whose module names the directory, all of a module's when "
           "named outside any check, and passes", (p.returncode, built(p.stdout), unmerged(p.stdout)[-3:-2]),
           (0, ["other", "tokens", "tool"], ["verdict: PASS"]))
-    monitoring = ["grafana-dashboard-removal", "grafana-dashboards", "grafana-workers", "monitoring-rules-tests"]
+    monitoring = ["grafana-alert-limits", "grafana-dashboard-removal", "grafana-dashboards", "grafana-workers",
+                  "monitoring-rules-tests"]
     for n, what in ((82, "a rules"), (83, "a dashboard")):
         p = prove(tmp, "nixos-config", bare, [n], [])
         check(f"{what} file rebuilds monitoring-rules-tests and the grafana checks and passes",
@@ -1223,7 +1225,8 @@ with tempfile.TemporaryDirectory() as t:
     check("a test module that selects only check-out-constant is unmapped, never PASS",
           (p.returncode, "unmapped: flake-modules/foo-test.nix" in p.stdout, built(p.stdout),
            unmerged(p.stdout)[-3:-2][0].startswith("verdict: UNKNOWN")), (0, True, [], True))
-    defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal"]}))
+    defs.write_text(defs_of({**owners, "grafana-dashboards-check": ["grafana-dashboards", "grafana-dashboard-removal",
+                                                                   "grafana-alert-limits"]}))
     p = prove(tmp, "nixos-config", bare, [82], [])
     defs.write_text(defs_of(owners))
     check("a rules file whose monitoring check no longer exists is unmapped, never a smaller PASS",
@@ -1545,7 +1548,7 @@ with tempfile.TemporaryDirectory() as t:
     (tmp / "store-valid").unlink()
     out = unmerged(p.stdout)
     at = [next((i for i, ln in enumerate(out) if ln.startswith(k)), -1) for k in
-          ("[nix eval of 6 of 14 selected outputs] rc=0", "[nix build --no-link --keep-going of 13 unbuilt] rc=0",
+          ("[nix eval of 6 of 15 selected outputs] rc=0", "[nix build --no-link --keep-going of 14 unbuilt] rc=0",
            "checks.x86_64-linux.foo: reused", "[devenv tasks run nixos:push-eval]")]
     builds = [ln for ln in store_runs.read_text().splitlines() if ln.startswith("build")]
     check("flake.nix with a test file: every selected check in one eval, the one in the store reused, the others "
@@ -1554,13 +1557,13 @@ with tempfile.TemporaryDirectory() as t:
            [b for b in builds if "--rebuild" in b or "/foo.drv" in b], [len(b.split()) - 4 for b in builds], out[-3:-2]),
           (0, moved, [n for n in moved if n != "foo"], True, [], [len(moved) - 1], ["verdict: PASS"]))
     evals = [ln for ln in store_runs.read_text().splitlines() if ln.startswith("eval")]
-    check("14 selected outputs evaluate in chunks of 6, each eval bounded at 600 s and run without the heavy lock (#2532)",
+    check("15 selected outputs evaluate in chunks of 6, each eval bounded at 600 s and run without the heavy lock (#2532)",
           ([len(re.findall(r'" = t [cp]\.', ln)) for ln in evals], [ln.split()[1] for ln in evals],
            (tmp / "eval-bounds").read_text().split()[-3:], sorted(ln.split()[0] for ln in out if " selected outputs] rc=" in ln)),
-          ([6, 6, 2], ["free"] * 3, ["600"] * 3, ["[nix"] * 3))
+          ([6, 6, 3], ["free"] * 3, ["600"] * 3, ["[nix"] * 3))
     check("the drvPath diff evaluates main's rev and the tree, and names its count",
           ([ln.split("#")[0].rsplit("?rev=", 1)[-1] for ln in nix_runs.read_text().splitlines() if "drvPath" in ln],
-           "flake: 14 of 16 checks' drvPath differ from main's" in out),
+           "flake: 15 of 17 checks' drvPath differ from main's" in out),
           ([git(flakes, "rev-parse", "main"), "eval --json ."], True))
     (tmp / "outputs-timeout").write_text("tool\n")
     gh_runs.unlink(missing_ok=True)
@@ -1603,7 +1606,7 @@ with tempfile.TemporaryDirectory() as t:
     p = prove(tmp, "nixos-config", flakes, [102], [])
     check("flake.lock that moves no check's drvPath runs push-eval in a single proof and builds nothing",
           (p.returncode, batched(p.stdout), "[devenv tasks run nixos:push-eval] rc=0" in p.stdout,
-           "flake: 0 of 15 checks' drvPath differ from main's" in p.stdout, "push-eval skipped" in p.stdout),
+           "flake: 0 of 16 checks' drvPath differ from main's" in p.stdout, "push-eval skipped" in p.stdout),
           (0, [], True, True, False))
     check("a single proof that runs push-eval posts a status the picker's PROOF reads",
           bool(pick.PROOF.fullmatch(gh_runs.read_text().split("description=", 1)[1].rstrip("\n"))

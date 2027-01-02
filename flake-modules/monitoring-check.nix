@@ -115,6 +115,10 @@ let
   storeName = f: builtins.substring 33 (-1) (baseNameOf f);
   filesIn = dir: lib.attrNames (lib.filterAttrs (_: t: t != "directory") (builtins.readDir dir));
   upstreamRules = filesIn ../modules/homelab/monitoring/rules/upstream;
+  alertLimits = import ../modules/homelab/monitoring/rules/limits { inherit lib; };
+  ruleYamls = lib.filter (lib.hasSuffix ".yaml") (
+    filesIn ../modules/homelab/monitoring/rules ++ map (f: "upstream/${f}") upstreamRules
+  );
   loadedNames = map storeName loadedRules;
   sharedRules = lib.intersectLists upstreamRules (filesIn ../modules/homelab/monitoring/rules);
   unloadedRules = lib.filter (
@@ -616,6 +620,9 @@ in
               cp -r ${../modules/homelab/monitoring/rules} rules
               chmod -R u+w rules
               cd rules
+              ${lib.concatMapStrings (
+                f: "cp ${alertLimits.file (../modules/homelab/monitoring/rules + "/${f}")} ${f}\n"
+              ) ruleYamls}
               cp ${homelabRules.file} homelab.yaml
               cp ${paddockRules.file} paddock.yaml
               cp ${(import ../modules/homelab/monitoring/rules/factory.nix { inherit lib; }).file} factory.yaml
