@@ -112,8 +112,11 @@ in
           assert expect "a sleeping cache that is not the builder admits a caller" (
             (eval { }).sam.fleet.listeners.store-cache-asus-b460m.from == [ ]
           );
-          assert expect "the sleeping builder's cache admits other than acer, its one puller" (
-            (eval { }).sam.fleet.listeners.store-cache-msi-ms7758.from == [ "acer-swift" ]
+          assert expect "the sleeping builder's cache admits other than acer and Prometheus" (
+            (eval { }).sam.fleet.listeners.store-cache-msi-ms7758.from == [
+              "acer-swift"
+              (eval { }).sam.fleet.listeners.prometheus.host
+            ]
           );
           assert expect "an awake cache admits a host with no cache" (
             !lib.elem "extra"

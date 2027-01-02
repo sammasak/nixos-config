@@ -1,8 +1,8 @@
 """A fleet store cache (modules/core/store-cache.nix): harmonia binds the host's store-cache listener port, and an awake
-host admits the Prometheus host on it, since Prometheus scrapes harmonia's /metrics there (harmonia_http_requests_total
+host, or a sleeping one another host pulls from, admits the Prometheus host on it, since Prometheus scrapes harmonia's /metrics there (harmonia_http_requests_total
 by path and status: on /{hash}.narinfo 200 is a path the cache holds, 404 one it does not). The Prometheus host's own
 facts (modules/homelab/monitoring/prometheus.nix) carry the store-cache scrape job, whose targets must be exactly the
-awake caches' listeners from sam.fleet. The facts come from the module as a JSON file; each seeded break must be
+caches' listeners from sam.fleet that admit it. The facts come from the module as a JSON file; each seeded break must be
 reported."""
 
 import json
@@ -28,8 +28,9 @@ def problems(P: dict[str, Any]) -> list[str]:
     if P["listener"]["host"] != P["host"]:
         out.append(f"the listener belongs to {P['listener']['host']}")
     scraped = P["prometheusHost"] in P["listener"]["from"]
-    if scraped == P["sleeps"]:
-        out.append(f"sleeps={P['sleeps']} but prometheus admitted={scraped}")
+    pulled = any(h != P["prometheusHost"] for h in P["listener"]["from"])
+    if scraped != (not P["sleeps"] or pulled):
+        out.append(f"sleeps={P['sleeps']}, pulled from={pulled} but prometheus admitted={scraped}")
     return out
 
 
@@ -38,12 +39,12 @@ def scrape_problems(S: dict[str, Any]) -> list[str]:
         return [f"{len(S['jobs'])} store-cache scrape jobs, not one"]
     got = sorted(S["jobs"][0]["targets"])
     want = sorted(S["expected"])
-    return [] if got == want else [f"store-cache scrape targets {got}, not the awake caches' {want}"]
+    return [] if got == want else [f"store-cache scrape targets {got}, not the caches admitting Prometheus {want}"]
 
 
 def main_scrape(S: dict[str, Any]) -> int:
     found = scrape_problems(S)
-    check(found == [] and S["expected"] != [], f"the store-cache scrape job targets the awake caches ({found})")
+    check(found == [] and S["expected"] != [], f"the store-cache scrape job targets the caches admitting Prometheus ({found})")
     job = S["jobs"][0] if S["jobs"] else {"job_name": "store-cache", "targets": []}
     seeds = {
         "no job": {"jobs": []},
@@ -62,14 +63,18 @@ def main(path: str) -> int:
     if "scrape" in P:
         return main_scrape(P["scrape"])
     found = problems(P)
-    check(found == [], f"{P['host']}'s store cache: harmonia on its listener port, scrapeable by Prometheus unless the host sleeps ({found})")
+    check(found == [], f"{P['host']}'s store cache: harmonia on its listener port, scrapeable by Prometheus unless the host sleeps and nobody pulls from it ({found})")
     seeds = {
         "harmonia off": {"enable": False},
         "another port": {"bindAddress": "[::]:1"},
         "a foreign listener": {"listener": {**P["listener"], "host": "x"}},
         "prometheus not admitted": {"listener": {**P["listener"], "from": []}, "sleeps": False},
-        "a sleeping host admitting prometheus": {
+        "a sleeping host nobody pulls from admitting prometheus": {
             "listener": {**P["listener"], "from": [P["prometheusHost"]]},
+            "sleeps": True,
+        },
+        "a sleeping host a puller reaches not admitting prometheus": {
+            "listener": {**P["listener"], "from": ["puller"]},
             "sleeps": True,
         },
     }

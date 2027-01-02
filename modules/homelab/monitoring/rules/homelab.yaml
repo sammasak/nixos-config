@@ -93,6 +93,18 @@ groups:
           query: 'up{job=~"nvidia-gpu|node-exporter",node="{{ $labels.node }}"}'
           runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#gputelemetrydown"
 
+      - alert: StoreCacheDown
+        expr: up{job="store-cache"} == 0 unless on (node) homelab:node:planned_off and on (node) max by (node) (up{job="node-exporter"} == 1)
+        for: 10m
+        labels:
+          severity: warning
+          team: homelab
+        annotations:
+          summary: "The store cache on {{ $labels.node }} does not answer"
+          description: "harmonia on {{ $labels.node }} (port 5000) has not answered black-pi's /metrics scrape for 10 minutes while the host is expected up, so what its store holds is not served: acer's nixpkgs-weekly-pull@ from msi, or the substituters lenovo, acer and black-pi list. On the host run systemctl status harmonia.socket harmonia.service and curl -s http://127.0.0.1:5000/nix-cache-info."
+          query: 'up{job=~"store-cache|node-exporter",node="{{ $labels.node }}"}'
+          runbook_url: "https://github.com/sammasak/nixos-config/blob/main/docs/alert-runbooks.md#storecachedown"
+
       # for: time for UnitOOMKilled's journal line to reach Loki's ruler; it inhibits this one (../alertmanager.nix)
       - alert: NodeOOMKill
         expr: increase(node_vmstat_oom_kill{job="node-exporter"}[15m]) > 0

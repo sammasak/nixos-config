@@ -267,6 +267,13 @@ in
             ];
           }
           {
+            source_matchers = [ "alertname = StoreCacheDown" ];
+            target_matchers = [
+              "alertname = TargetDown"
+              ''job = "store-cache"''
+            ];
+          }
+          {
             source_matchers = [ "alertname = NodeExporterDown" ];
             target_matchers = [
               "alertname = TargetDown"
