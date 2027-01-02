@@ -1415,8 +1415,8 @@ with tempfile.TemporaryDirectory() as t:
           (p.returncode, "pe line 11" in p.stdout.splitlines(), "pe line 10" in p.stdout.splitlines(),
            "pe line 40" in p.stdout.splitlines(), [(h, st, u) for h, st, u, _ in pe_posted()],
            re.findall(r"description=UNKNOWN .* batch=2 push-eval=(.*)$", gh_runs.read_text(), re.M)
-           if gh_runs.exists() else None),
-          (0, True, False, True, [(heads[91], "success", ""), (heads[94], "failure", "UNKNOWN ")], ["rc=1 pe line 40"]))
+           if gh_runs.exists() else None, " prs=2 batch=1 " in p.stdout.splitlines()[-1]),
+          (0, True, False, True, [(heads[91], "success", ""), (heads[94], "failure", "UNKNOWN ")], ["rc=1 pe line 40"], True))
     (tmp / "bin" / "nix").write_text(nix_sh)
     (tmp / "bin" / "devenv").write_text(devenv_sh)
     for what, flag, names in (("a check whose eval throws", "outputs-null", "foo\n"),
@@ -1436,6 +1436,13 @@ with tempfile.TemporaryDirectory() as t:
     desc = gh_runs.read_text().split("description=", 1)[1].rstrip("\n") if gh_runs.exists() else ""
     check("a batch proof with a failing check names it before batch=, a status the picker's PROOF reads",
           (p.returncode, desc.endswith(" failed=foo batch=1"), bool(pick.PROOF.fullmatch(desc))), (1, True, True))
+    (tmp / "build-broken").write_text("foo\n")
+    p = prove(tmp, "nixos-config", tmp / "mapped.git", [39], [], ("--batch",))
+    (tmp / "build-broken").unlink()
+    last = re.fullmatch(r"prove-pr: rc=1 main=[0-9a-f]{12} seconds=\d+ prs=1 batch=1 hosts_evaluated=\d+ "
+                        r"hosts_reused=\d+ built=(\d+)", p.stdout.splitlines()[-1] if p.stdout else "")
+    check("a batch proof that builds bar and fails foo counts one built in its last line (#2681)",
+          (p.returncode, "checks.x86_64-linux.bar: built" in p.stdout, last and last.group(1)), (1, True, "1"))
     pidfile = tmp / "nix-build-pid"
     (tmp / "bin" / "nix").write_text(f"#!/bin/sh\n{HOSTS_SH}case \"$1\" in\neval) cat {defs};;\nesac\n")
     (tmp / "build-hang").touch()
