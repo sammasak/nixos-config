@@ -631,7 +631,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
          counted: float = -math.inf, merging: bool = False, ended: list[Item] | None = None,
          entry_names: dict[tuple[str, str], set[str]] | None = None,
          dispatched: dict[str, list[list[Any]]] | None = None,
-         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]], held: str = "") -> list[list[Step]]:
+         configured: set[str] | None = None, *, drops: dict[str, dict[str, str]],
+         merge_hold: str = "") -> list[list[Step]]:
     issues = {it.key: it for it in items if not it.pr}
     paused = {it.repo for it in items if not it.pr and PAUSE in it.labels}
     linked: dict[str, Item] = {}
@@ -818,8 +819,8 @@ def plan(slots: list[Step], hosts: dict[str, Host], items: list[Item], limited: 
                                      any(MANUAL in x.labels for x in group(it))),
                                     (f"its repo paused by {PAUSE}, left to the coordinator", it.repo in paused),
                                     ("a protected file", any(PROTECTED.fullmatch(f) for f in files)),
-                                    (f"{held}, not prose-only",
-                                     bool(held) and not all(PROSE.fullmatch(f) for f in files)),
+                                    (f"{merge_hold}, not prose-only",
+                                     bool(merge_hold) and not all(PROSE.fullmatch(f) for f in files)),
                                     ("the WIP count is not newer than main's head commit, not prose-only",
                                      counted <= it.main_at and not all(PROSE.fullmatch(f) for f in files))] if bad]
             if not why:
@@ -1417,7 +1418,7 @@ def main() -> int:
     else:
         log(f"delivery healthy: {len(live)} awaiting live, oldest "
             f"{(now.timestamp() - live[0][2]) / 60 if live else 0:.0f} min")
-    held = f"delivery unhealthy, {why}" if limited else (
+    merge_hold = f"delivery unhealthy, {why}" if limited else (
         f"night, {live[0][1]} awaits live on {live[0][0]}" if live and is_night(now, a.night) else "")
     try:
         free_mem = by_node(a.prometheus, "node_memory_MemAvailable_bytes")
@@ -1480,7 +1481,7 @@ def main() -> int:
     drops: dict[str, dict[str, str]] = {}
     groups, applying = plan(slots, hosts, items, limited, work, a.repo, now.timestamp(), tuple(a.prove), locked,
                             counted[1] if counted else -math.inf, a.merge, ended, entry_names, dispatched,
-                            configured, drops=drops, held=held), time.monotonic()
+                            configured, drops=drops, merge_hold=merge_hold), time.monotonic()
     for kind, seen in drops.items():
         what, text = next(iter(seen.items()))
         log(f"unmatched {kind}: {len(seen)} this tick, first {what}: {text[:200]!r}")
