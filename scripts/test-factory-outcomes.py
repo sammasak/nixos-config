@@ -1692,6 +1692,40 @@ def check_slot_cycles(exe, fo, tmp):
         check(mut != [], f"mutant: {anchor} made {mutant} fails cycle_problems ({mut})")
 
 
+def slot_since_problems(fo):
+    """fo.slot_since over the slot-cycles fixture plus acer-swift-dev2 taking a review of sammasak/nixos-config#7:
+    the busy slot carries its job's kind, item and start, a freed one its free time and no item, a slot whose worker
+    reports nothing is off, and a window no day opens is closed."""
+    state = fo.State({}, set())
+    entries = [json.loads(line) for line in (FIXTURES / "slot-cycles.jsonl").read_text().splitlines()]
+    fo.cycle(state, [(int(e["__REALTIME_TIMESTAMP"]) / 1e6, e["MESSAGE"]) for e in entries] + [
+        (1797763000.0, "factory-transition machine=slot from=free to=working event=review "
+                       "item=sammasak/nixos-config#7 slot=acer-swift-dev2 by=picker result=transition")])
+    picked = SLOTS + [{"host": "asus-b460m", "slot": "dev1", "kinds": ["light-review"],
+                       "window": [{"days": [], "wake": "08:30", "off": "21:00"}]}]
+    states = {("acer-swift", "dev1"): "free", ("acer-swift", "dev2"): "busy", ("msi-ms7758", "dev1"): "stuck",
+              ("asus-b460m", "dev1"): "free"}
+    got = fo.slot_since(states, picked, state, datetime(2026, 12, 21, 12, tzinfo=UTC))
+    row = lambda h, s, st, since, window="open", kind="", item="": (
+        {"host": h, "slot": s, "state": st, "window": window, "kind": kind, "item": item}, since)
+    want = [row("acer-swift", "dev1", "free", 1797761600.0),
+            row("acer-swift", "dev2", "busy", 1797763000.0, kind="review", item="sammasak/nixos-config#7"),
+            row("msi-ms7758", "dev1", "stuck", 1797762300.0),
+            row("msi-ms7758", "dev2", "off", 1797761900.0),
+            row("asus-b460m", "dev1", "free", 0.0, window="closed")]
+    return [] if got == want else [got]
+
+
+def check_slot_since(exe, fo):
+    bad = slot_since_problems(fo)
+    check(bad == [], f"slot_since gives each listed slot's state, window, open job and its time ({bad})")
+    for anchor, mutant in (('states.get((host, slot), "off")', 'states.get((host, slot), "free")'),
+                           ('state.jobs[sid] = ("", at)', "pass"),
+                           ('if st in ("busy", "stuck") else ""', 'if st == "busy" else ""')):
+        mut = slot_since_problems(variant(exe, "factory_outcomes.py", anchor, mutant))
+        check(mut != [], f"mutant: {anchor} made {mutant} fails slot_since_problems ({mut})")
+
+
 def check_deadline(exe, tmp):
     """--deadline-seconds on the CLI, over check_run's fixtures, records and clone: a fake gh and git on PATH log each
     call, with the time it starts, to CALL_LOG and sleep GH_SLEEP per gh page (GH_SLEEP_ISSUES, if set, per issues page) or GIT_SLEEP per git call whose op
@@ -2141,6 +2175,12 @@ def check_loop(exe, fo, tmp, src, shas):
     got = {s: rows.get(key("factory_slots", host="msi-ms7758", state=s)) for s in ("busy", "free", "stuck")}
     check(got == {"busy": 1, "free": 0, "stuck": 1}, f"through the CLI, msi dev2's idle claim with its guest at 0.4 "
           f"cores is busy and dev1's, flat, is stuck ({got})")
+    since = {k: v for k, v in rows.items() if k.startswith("factory_slot_since_timestamp_seconds")}
+    want = {key("factory_slot_since_timestamp_seconds", host=h, slot=s, state=st, window="open", kind="", item=""): 0
+            for h, s, st in (("acer-swift", "dev1", "off"), ("acer-swift", "dev2", "off"),
+                             ("msi-ms7758", "dev1", "stuck"), ("msi-ms7758", "dev2", "busy"))}
+    check(since == want, f"through the CLI, each listed slot has one since series with its state, acer's unread "
+          f"slots off, and no job or time while no transition names one ({since})")
     assigned = {k: v for k, v in rows.items() if k.startswith(("factory_state_unassigned_", "factory_free_slots",
                                                                "factory_slot_host_deployed_info"))}
     want = {key("factory_free_slots", kind=k): 0 for k in ("implement", "review")}
@@ -2555,6 +2595,7 @@ def main():
         check_deadline(exe, tmp)
         check_branches(exe, tmp)
         check_slot_cycles(exe, fo, tmp)
+        check_slot_since(exe, fo)
         check_promql(fo, tmp, sys.argv[2])
         check_markers(fo, tmp)
         check_hostless(fo, tmp)
