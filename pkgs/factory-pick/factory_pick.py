@@ -93,6 +93,7 @@ BACKGROUND = "Background work is running"
 SHOWN = "ConditionResult,Result,ConditionTimestampMonotonic,InactiveExitTimestampMonotonic"
 STOP_SEC, SSH_SEC, QUOTE = 90, 30, 300
 RECORDS_MAX, RECORDS_PER_PR = 1 << 20, 20
+COMMENTS_MAX = 16 << 20
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 ISSUE = re.compile(r"[1-9][0-9]{0,9}")
 TASK = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([1-9][0-9]{0,9})")
@@ -256,6 +257,35 @@ def gh_list(path: str) -> list[dict[str, Any]]:
     return got
 
 
+@dataclass
+class Comments:
+    old: dict[str, list[Any]] = field(default_factory=dict)
+    new: dict[str, list[Any]] = field(default_factory=dict)
+    reads: int = 0
+
+    def of(self, repo: str, number: int, key: list[Any] | None) -> list[list[Any]]:
+        k = f"{repo}#{number}"
+        if key is not None and (hit := self.old.get(k)) is not None and hit[0] == key:
+            self.new[k] = hit
+            return list(hit[1])
+        self.reads += 1
+        rows = [[int(c["id"]), str(c.get("body") or ""), str(c["created_at"])]
+                for c in gh_list(f"repos/{repo}/issues/{number}/comments?per_page=100") if author(c) == AUTHOR]
+        if key is not None:
+            self.new[k] = [key, rows]
+        return rows
+
+
+def key_of(r: dict[str, Any]) -> list[Any] | None:
+    u, n = r.get("updated_at"), r.get("comments")
+    return [u, n] if isinstance(u, str) and type(n) is int else None
+
+
+def fill(it: Item, rows: list[list[Any]]) -> None:
+    it.comments = [(int(i), str(b)) for i, b, _ in rows]
+    it.times = {int(i): datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp() for i, _, t in rows}
+
+
 def author(raw: Any) -> Any:
     user = raw.get("user") if isinstance(raw, dict) else None
     return user.get("login") if isinstance(user, dict) else None
@@ -317,8 +347,11 @@ def main_sha(repo: str) -> tuple[str, float]:
                                                    ).timestamp()
 
 
-def read(repo: str, light: bool = False) -> list[Item]:
-    raw = [r for r in gh_list(f"repos/{repo}/issues?state=open&per_page=100") if "pull_request" not in r]
+def read(repo: str, light: bool = False, cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
+    listed = gh_list(f"repos/{repo}/issues?state=open&per_page=100")
+    keys = {r.get("number"): key_of(r) for r in listed}
+    raw = [r for r in listed if "pull_request" not in r]
     raw += [{**r, "pr": True} for r in gh_list(f"repos/{repo}/pulls?state=open&per_page=100")]
     items = []
     main: tuple[str, float] | None = None
@@ -330,10 +363,7 @@ def read(repo: str, light: bool = False) -> list[Item]:
                                   "pr" in r, str(head.get("ref") or ""), str(head.get("sha") or ""),
                                   str(r.get("body") or "")))
         for it in items:
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{it.number}/comments?per_page=100") if author(c) == AUTHOR]
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, cache.of(repo, it.number, keys.get(it.number)))
             good = [h for _, b in it.comments for g, h in GRADE.findall(b) if int(g) >= 9]
             if it.pr and repo in PROVEN and re.fullmatch("[0-9a-f]{40}", it.sha) and good:
                 try:
@@ -375,24 +405,22 @@ def read(repo: str, light: bool = False) -> list[Item]:
     return items
 
 
-def read_ended(repo: str, sids: set[str]) -> list[Item]:
+def read_ended(repo: str, sids: set[str], cache: Comments | None = None) -> list[Item]:
+    cache = cache if cache is not None else Comments()
     raw = parse(["gh", "api", f"repos/{repo}/issues?state=closed&sort=updated&direction=desc&per_page=30"])
     out: list[Item] = []
     if not isinstance(raw, list):
         raise Failed(f"gh api repos/{repo}/issues?state=closed: not a list")
     try:
         for r in (r for r in raw if isinstance(r, dict) and author(r) == AUTHOR):
-            mine = [c for c in gh_list(f"repos/{repo}/issues/{r['number']}/comments?per_page=100")
-                    if author(c) == AUTHOR]
-            if not {m.group(1) for c in mine if (m := CLAIM.fullmatch(str(c.get("body") or "")))} & sids:
+            mine = cache.of(repo, int(r["number"]), key_of(r))
+            if not {m.group(1) for _, b, _ in mine if (m := CLAIM.fullmatch(str(b)))} & sids:
                 continue
             pr = "pull_request" in r
             ref = str(parse(["gh", "api", f"repos/{repo}/pulls/{r['number']}"])["head"]["ref"]) if pr else ""
             it = Item(repo, int(r["number"]), str(r["created_at"]), {str(lb["name"]) for lb in r["labels"]}, pr, ref,
                       "", str(r.get("body") or ""))
-            it.comments = [(int(c["id"]), str(c.get("body") or "")) for c in mine]
-            it.times = {int(c["id"]): datetime.fromisoformat(str(c["created_at"]).replace("Z", "+00:00")).timestamp()
-                        for c in mine}
+            fill(it, mine)
             out.append(it)
     except (KeyError, TypeError, ValueError) as e:
         raise Failed(f"{repo}: a closed item or comment without its fields ({e})") from e
@@ -530,6 +558,33 @@ def load_records(path: pathlib.Path | None) -> dict[str, list[list[Any]]] | None
 def save_records(path: pathlib.Path, records: dict[str, list[list[Any]]]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps({k: v[-RECORDS_PER_PR:] for k, v in sorted(records.items())}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_comments(path: pathlib.Path | None) -> dict[str, list[Any]]:
+    if path is None:
+        return {}
+    try:
+        if path.stat().st_size > COMMENTS_MAX:
+            raise ValueError(f"over {COMMENTS_MAX} bytes")
+        got = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(got, dict) or not all(
+                isinstance(k, str) and isinstance(v, list) and len(v) == 2 and isinstance(v[0], list)
+                and len(v[0]) == 2 and isinstance(v[0][0], str) and type(v[0][1]) is int and isinstance(v[1], list)
+                and all(isinstance(c, list) and len(c) == 3 and type(c[0]) is int and isinstance(c[1], str)
+                        and isinstance(c[2], str) and datetime.fromisoformat(c[2].replace("Z", "+00:00"))
+                        for c in v[1]) for k, v in got.items()):
+            raise ValueError("not the expected shape")
+    except (OSError, ValueError, RecursionError) as e:
+        log(f"{path}: {e!r}; every comment is read this pass")
+        return {}
+    out: dict[str, list[Any]] = got
+    return out
+
+
+def save_comments(path: pathlib.Path, entries: dict[str, list[Any]]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(dict(sorted(entries.items()))), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -1335,6 +1390,8 @@ def main() -> int:
     import factory_machine
     now = a.now or datetime.now().astimezone()
     rc = 0
+    cached = a.reviews.with_name("comments.json") if a.reviews else None
+    cache = Comments(load_comments(cached))
     hooks: list[dict[str, str]] = []
     try:
         loaded = json.loads(a.hooks.read_text()) if a.hooks else []
@@ -1356,7 +1413,7 @@ def main() -> int:
         read_ok: set[str] = set()
         for repo in a.repo:
             try:
-                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed)))
+                got.append(read(repo, any(LIGHT in s["kinds"] for s in listed), cache))
                 read_ok.add(repo)
             except Failed as e:
                 log(f"{e}; {repo} skipped this tick")
@@ -1364,7 +1421,7 @@ def main() -> int:
             raise Failed("no --repo could be read")
         items = [it for its in got for it in its]
     except (OSError, ValueError, KeyError, TypeError, Failed) as e:
-        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls")
+        log(f"{e}; pass stopped after {GH_CALLS[0]} gh calls, {cache.reads} comment reads")
         return 1
     hosts: dict[str, Host] = {}
     for name in names:
@@ -1404,11 +1461,17 @@ def main() -> int:
     ended: list[Item] = []
     for repo in a.repo if left else []:
         try:
-            ended += read_ended(repo, left)
+            ended += read_ended(repo, left, cache)
         except Failed as e:
             log(f"{e}; no leftover work dir is freed this tick")
             ended = []
             break
+    if a.apply and cached:
+        try:
+            save_comments(cached, {**{k: v for k, v in cache.old.items() if k.rpartition("#")[0] not in read_ok},
+                                   **cache.new})
+        except OSError as e:
+            log(f"{cached}: comments not saved ({e!r})")
     dispatched = load_records(a.reviews)
     if dispatched is None:
         log(f"{a.reviews} is unreadable or over {RECORDS_MAX} bytes: no review counts for a merge this tick, "
@@ -1452,7 +1515,7 @@ def main() -> int:
                     machine, state, event, *holds = edge
                     factory_machine.fire(machine, state, event, holds, item=step["item"], slot=step.get("slot", ""),
                                          by="picker", prom=a.transitions, hooks=hooks)
-    log(f"{GH_CALLS[0]} gh calls this pass")
+    log(f"{GH_CALLS[0]} gh calls this pass, {cache.reads} comment reads")
     if a.stamp:
         stamp(a.stamp, rc, time.monotonic() - started)
     return rc
